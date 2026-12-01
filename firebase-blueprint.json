@@ -64,6 +64,28 @@
         "updated_at": { "type": "string" }
       },
       "required": ["person_id", "reminder_date", "status"]
+    },
+    "ShoppingSpend": {
+      "title": "ShoppingSpend",
+      "description": "Shopping bill, product MRP scan, and AI receipt analysis record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "user_id": { "type": "string" },
+        "title": { "type": "string" },
+        "store_name": { "type": "string" },
+        "category": { "type": "string" },
+        "amount": { "type": "number" },
+        "mrp": { "type": "number" },
+        "quantity": { "type": "number" },
+        "ai_verified": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "image_data": { "type": "string" },
+        "spend_date": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["id", "title", "amount", "spend_date"]
     }
   },
   "firestore": {
@@ -78,6 +100,9 @@
     },
     "/reminders/{reminderId}": {
       "entity": "Reminder"
+    },
+    "/shopping/{spendId}": {
+      "entity": "ShoppingSpend"
     }
   }
 }

@@ -18,7 +18,8 @@ import {
   Sparkles,
   Clock,
   RefreshCw,
-  Zap
+  Zap,
+  Link2
 } from 'lucide-react';
 import { LiquidGlassCard } from '../components/ui/LiquidGlassCard';
 import { LiquidButton } from '../components/ui/LiquidButton';
@@ -30,14 +31,23 @@ import { useAppUpdate } from '../context/AppUpdateContext';
 
 interface LoginPageProps {
   onOpenWalkthrough?: () => void;
+  initialResetParams?: { email: string; resetToken: string } | null;
+  onClearInitialResetParams?: () => void;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({ onOpenWalkthrough }) => {
+export const LoginPage: React.FC<LoginPageProps> = ({
+  onOpenWalkthrough,
+  initialResetParams,
+  onClearInitialResetParams
+}) => {
   const {
     login,
     fastTrackApprove,
     register,
     sendPasswordReset,
+    loginWithGoogle,
+    unauthorizedDomainInfo,
+    clearUnauthorizedDomainError,
     authStatusMessage,
     isRedirecting
   } = useAuth();
@@ -73,7 +83,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onOpenWalkthrough }) => {
   const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
   const [isForgotLoading, setIsForgotLoading] = useState(false);
   const [generatedCodeHint, setGeneratedCodeHint] = useState<string | null>(null);
+  const [activeResetToken, setActiveResetToken] = useState<string | null>(null);
   const [resetAnalysis, setResetAnalysis] = useState<PasswordResetAnalysisResult | null>(null);
+
+  React.useEffect(() => {
+    if (initialResetParams?.resetToken) {
+      setForgotEmail(initialResetParams.email || '');
+      setActiveResetToken(initialResetParams.resetToken);
+      setForgotStep('verify');
+      setIsForgotModalOpen(true);
+      onClearInitialResetParams?.();
+    }
+  }, [initialResetParams, onClearInitialResetParams]);
 
   // Pending Admin Approval state
   const [pendingApprovalInfo, setPendingApprovalInfo] = useState<{
@@ -216,6 +237,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onOpenWalkthrough }) => {
       if (res.code) {
         setGeneratedCodeHint(res.code);
       }
+      if (res.resetLink) {
+        try {
+          const parsedUrl = new URL(res.resetLink, window.location.origin);
+          const token = parsedUrl.searchParams.get('resetToken');
+          if (token) setActiveResetToken(token);
+        } catch {}
+      }
       setForgotStep('verify');
     } catch {
       // Toast already shown in AuthContext
@@ -226,8 +254,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onOpenWalkthrough }) => {
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!forgotCode || forgotCode.trim().length !== 6) {
-      showToast('Please enter the 6-digit verification code.', 'error');
+    const hasValidCode = forgotCode && forgotCode.trim().length === 6;
+    if (!hasValidCode && !activeResetToken) {
+      showToast('Please enter the 6-digit verification code or open the reset link.', 'error');
       return;
     }
     if (forgotNewPassword.length < 6) {
@@ -241,11 +270,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onOpenWalkthrough }) => {
 
     try {
       setIsForgotLoading(true);
-      const res = await api.resetPassword(forgotEmail.trim(), forgotCode.trim(), forgotNewPassword);
+      const res = await api.resetPassword(
+        forgotEmail.trim(),
+        forgotCode.trim(),
+        forgotNewPassword,
+        hasValidCode ? undefined : activeResetToken || undefined
+      );
       showToast(res.message || 'Password successfully reset! You can now sign in.', 'success');
       setIsForgotModalOpen(false);
       setForgotStep('request');
       setForgotCode('');
+      setActiveResetToken(null);
       setForgotNewPassword('');
       setForgotConfirmPassword('');
       setEmail(forgotEmail);
@@ -411,10 +446,31 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onOpenWalkthrough }) => {
           {/* AUTH FORM: LOGIN */}
           {authMode === 'login' && (
             <form onSubmit={handleLoginSubmit} className="space-y-4">
+              {unauthorizedDomainInfo && (
+                <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2.5">
+                  <ShieldAlert size={16} className="text-rose-500 shrink-0 mt-0.5" />
+                  <div className="flex-1 leading-relaxed space-y-1">
+                    <div className="font-bold">Firebase Authorized Domain Required</div>
+                    <p>{unauthorizedDomainInfo.errorMessage}</p>
+                    <p className="text-[11px] opacity-90">
+                      Add <code className="font-mono font-bold px-1 py-0.5 rounded bg-black/10 dark:bg-white/10">{unauthorizedDomainInfo.domain}</code> in Firebase Console → Authentication → Settings → Authorized domains for <span className="font-mono font-semibold">{unauthorizedDomainInfo.projectId}</span>.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearUnauthorizedDomainError}
+                    className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                    aria-label="Dismiss alert"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
+
               <div className="p-3 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2.5">
                 <ShieldCheck size={16} className="text-blue-500 shrink-0 mt-0.5" />
                 <div className="leading-relaxed">
-                  <strong>Secure Sign In:</strong> Sign in with your approved account credentials or administrator access.
+                  <strong>Secure Sign In:</strong> Sign in with your approved account credentials or Google Account.
                 </div>
               </div>
 
@@ -484,6 +540,37 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onOpenWalkthrough }) => {
               >
                 Sign In to FinancialFree
               </LiquidButton>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-slate-200 dark:border-white/10" />
+                <span className="flex-shrink mx-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  Or continue with
+                </span>
+                <div className="flex-grow border-t border-slate-200 dark:border-white/10" />
+              </div>
+
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={async () => {
+                  if (isLoading) return;
+                  setIsLoading(true);
+                  try {
+                    await loginWithGoogle();
+                  } finally {
+                    setIsLoading(false);
+                  }
+                }}
+                className="w-full py-2.5 px-4 rounded-2xl liquid-glass-secondary border border-slate-200/80 dark:border-white/15 hover:bg-slate-100/80 dark:hover:bg-white/10 text-slate-900 dark:text-white text-sm font-bold flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-50"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                  <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+                  <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+                </svg>
+                <span>Continue with Google</span>
+              </button>
             </form>
           )}
 
@@ -493,7 +580,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onOpenWalkthrough }) => {
               <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
                 <Shield size={16} className="text-amber-500 shrink-0 mt-0.5" />
                 <div className="leading-relaxed">
-                  <strong>Admin Provisioning:</strong> Account creation requires an Admin Security Key to ensure only administrators can create accounts.
+                  <strong>Account Access:</strong> Standard accounts wait for Admin Approval (or unlock immediately with Instant Direct Access). Administrator accounts require the Admin Security Key.
                 </div>
               </div>
 
@@ -797,14 +884,44 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onOpenWalkthrough }) => {
                     </div>
                   )}
 
+                  {resetAnalysis?.resetLink && (
+                    <div className="p-2.5 rounded-xl bg-blue-500/15 border border-blue-500/30 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-blue-700 dark:text-blue-300 flex items-center gap-1">
+                          <Link2 size={12} />
+                          <span>Direct Password Reset Link</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(resetAnalysis.resetLink || '');
+                            showToast('Reset link copied!', 'success');
+                          }}
+                          className="text-[11px] font-bold text-blue-600 dark:text-blue-300 underline cursor-pointer"
+                        >
+                          Copy Link
+                        </button>
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 truncate bg-black/5 dark:bg-black/30 px-2 py-1 rounded-lg">
+                        {resetAnalysis.resetLink}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeResetToken && !forgotCode && (
+                    <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
+                      Reset Link Token Active — enter your new password below or optionally use the 6-digit code.
+                    </div>
+                  )}
+
                   <div>
                     <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-400 mb-1">
-                      6-Digit Verification Code
+                      6-Digit Verification Code {activeResetToken ? '(Optional with Reset Link)' : ''}
                     </label>
                     <input
                       type="text"
                       maxLength={6}
-                      required
+                      required={!activeResetToken}
                       value={forgotCode}
                       onChange={e => setForgotCode(e.target.value.replace(/\D/g, ''))}
                       placeholder="123456"

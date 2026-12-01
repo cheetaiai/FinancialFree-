@@ -33,6 +33,7 @@ import {
 } from 'recharts';
 import { LiquidGlassCard } from '../components/ui/LiquidGlassCard';
 import { LiquidButton } from '../components/ui/LiquidButton';
+import { MetricCardSkeleton, ListRowSkeleton } from '../components/ui/LiquidSkeleton';
 import { AiGraphAnalysisCard } from '../components/AiGraphAnalysisCard';
 import { DashboardSummary, Person, Transaction } from '../types';
 import { api } from '../lib/api';
@@ -224,8 +225,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
       {/* 4 Primary Liquid Glass Metric Cards (Balanced 2x2 Grid on Mobile, 4-Col on Desktop) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 lg:gap-5">
-        {/* Card 1: Total Given */}
-        <LiquidGlassCard variant="primary" hoverEffect className="relative overflow-hidden p-3.5 sm:p-5">
+        {isLoading && !summary ? (
+          <>
+            <MetricCardSkeleton />
+            <MetricCardSkeleton />
+            <MetricCardSkeleton />
+            <MetricCardSkeleton />
+          </>
+        ) : (
+          <>
+            {/* Card 1: Total Given */}
+            <LiquidGlassCard variant="primary" hoverEffect className="relative overflow-hidden p-3.5 sm:p-5">
           <div className="flex items-center justify-between mb-2 sm:mb-3">
             <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
               Total Given
@@ -234,7 +244,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               <ArrowUpRight size={16} className="sm:w-[18px] sm:h-[18px]" />
             </div>
           </div>
-          <div className="text-lg sm:text-2xl lg:text-3xl font-black text-slate-900 dark:text-white tracking-tight truncate">
+          <div className="text-lg sm:text-2xl lg:text-3xl font-black text-slate-900 dark:text-white tracking-tight truncate tabular-nums">
             {formatAmount(totalGiven)}
           </div>
           <div className="mt-1.5 sm:mt-2 text-[11px] sm:text-xs text-slate-500 truncate">
@@ -252,7 +262,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               <ArrowDownLeft size={16} className="sm:w-[18px] sm:h-[18px]" />
             </div>
           </div>
-          <div className="text-lg sm:text-2xl lg:text-3xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight truncate">
+          <div className="text-lg sm:text-2xl lg:text-3xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight truncate tabular-nums">
             {formatAmount(totalReturned)}
           </div>
           <div className="mt-1.5 sm:mt-2 text-[11px] sm:text-xs text-emerald-600/80 dark:text-emerald-400/80 flex items-center gap-1 truncate">
@@ -271,7 +281,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               <Clock size={16} className="sm:w-[18px] sm:h-[18px]" />
             </div>
           </div>
-          <div className="text-lg sm:text-2xl lg:text-3xl font-black text-rose-600 dark:text-rose-400 tracking-tight truncate">
+          <div className="text-lg sm:text-2xl lg:text-3xl font-black text-rose-600 dark:text-rose-400 tracking-tight truncate tabular-nums">
             {formatAmount(totalPending)}
           </div>
           <div className="mt-1.5 sm:mt-2 text-[11px] sm:text-xs text-rose-600/80 dark:text-rose-400/80 flex items-center gap-1 truncate">
@@ -290,7 +300,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               <TrendingUp size={16} className="sm:w-[18px] sm:h-[18px]" />
             </div>
           </div>
-          <div className="text-lg sm:text-2xl lg:text-3xl font-black text-purple-600 dark:text-purple-400 tracking-tight truncate">
+          <div className="text-lg sm:text-2xl lg:text-3xl font-black text-purple-600 dark:text-purple-400 tracking-tight truncate tabular-nums">
             {recoveryRate.toFixed(1)}%
           </div>
           {/* Liquid Progress Bar */}
@@ -303,6 +313,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             />
           </div>
         </LiquidGlassCard>
+          </>
+        )}
       </div>
 
       {/* Monthly Budget Guard Quick Snapshot */}
@@ -513,7 +525,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </button>
           </div>
 
-          {summary?.top_debtors && summary.top_debtors.length > 0 ? (
+          {isLoading && !summary ? (
+            <ListRowSkeleton count={3} />
+          ) : summary?.top_debtors && summary.top_debtors.length > 0 ? (
             <div className="space-y-2.5">
               {summary.top_debtors.map(person => {
                 const badge = getStatusBadgeConfig(person.status);
@@ -601,7 +615,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </button>
           </div>
 
-          {summary?.recent_transactions && summary.recent_transactions.length > 0 ? (
+          {isLoading && !summary ? (
+            <ListRowSkeleton count={3} />
+          ) : summary?.recent_transactions && summary.recent_transactions.length > 0 ? (
             <div className="space-y-2.5">
               {summary.recent_transactions.map(tx => {
                 const isGiven = tx.transaction_type === 'given';

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { RefreshCw, X, ShieldCheck, Sun, Moon, ArrowLeft, Radio, Heart } from 'lucide-react';
+import { RefreshCw, X, ShieldCheck, Sun, Moon, ArrowLeft, Radio, Sparkles } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { playReturnMoneySound, playTickSound } from '../../lib/soundEffects';
 
@@ -160,7 +160,11 @@ export const Offline404Page: React.FC<Offline404PageProps> = ({
         {/* Top Controls: Design Selector Switch, Theme Toggle & Close */}
         <div className="flex items-center justify-between gap-2 mb-3">
           {/* 2-Second Dual-Design Switcher Pill */}
-          <div className="flex items-center gap-1 p-1 rounded-2xl bg-black/20 dark:bg-black/30 border border-white/10 text-[11px] font-bold">
+          <div className={`flex items-center gap-1 p-1 rounded-2xl border text-[11px] font-bold ${
+            theme === 'dark'
+              ? 'bg-black/30 border-white/10'
+              : 'bg-slate-200/80 border-slate-300'
+          }`}>
             <button
               type="button"
               data-allow-offline="true"
@@ -171,7 +175,9 @@ export const Offline404Page: React.FC<Offline404PageProps> = ({
               className={`px-2.5 py-1 rounded-xl transition-all cursor-pointer flex items-center gap-1 ${
                 activeDesign === 'advanced'
                   ? 'bg-emerald-500 text-white shadow-xs font-black'
-                  : 'text-slate-400 hover:text-white'
+                  : theme === 'dark'
+                  ? 'text-slate-300 hover:text-white'
+                  : 'text-slate-800 hover:text-slate-950'
               }`}
             >
               <Radio size={12} />
@@ -187,14 +193,20 @@ export const Offline404Page: React.FC<Offline404PageProps> = ({
               className={`px-2.5 py-1 rounded-xl transition-all cursor-pointer flex items-center gap-1 ${
                 activeDesign === 'cat'
                   ? 'bg-emerald-500 text-white shadow-xs font-black'
-                  : 'text-slate-400 hover:text-white'
+                  : theme === 'dark'
+                  ? 'text-slate-300 hover:text-white'
+                  : 'text-slate-800 hover:text-slate-950'
               }`}
             >
-              <Heart size={12} />
+              <Sparkles size={12} />
               <span>Cat Helper 🐱</span>
             </button>
             {isAutoCycling && (
-              <span className="hidden sm:inline-block px-1.5 py-0.5 rounded-md text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 animate-pulse">
+              <span className={`hidden sm:inline-block px-1.5 py-0.5 rounded-md text-[9px] font-extrabold animate-pulse ${
+                theme === 'dark'
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'bg-emerald-600/15 text-emerald-800'
+              }`}>
                 2s Auto
               </span>
             )}

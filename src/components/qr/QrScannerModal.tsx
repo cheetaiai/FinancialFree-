@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import { useCurrency } from '../../context/CurrencyContext';
+import { playNotificationSound } from '../../lib/soundEffects';
 
 interface QrScannerModalProps {
   isOpen: boolean;
@@ -52,81 +53,147 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
   const [stream, setStream] = useState<MediaStream | null>(null);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [isStreamLoading, setIsStreamLoading] = useState(false);
+  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [hasTorch, setHasTorch] = useState(false);
   const [decodedResult, setDecodedResult] = useState<DecodedResult | null>(null);
   const [isProcessingFile, setIsProcessingFile] = useState(false);
 
-  // Play subtle success sound
-  const playBeep = () => {
+  const playQrSuccessChime = () => {
     try {
-      const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, ctx.currentTime);
-      gain.gain.setValueAtTime(0.15, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.15);
+      playNotificationSound();
     } catch {}
     try {
       if ('vibrate' in navigator) navigator.vibrate([30, 40, 30]);
     } catch {}
   };
 
-  // Start Live Camera
-  const startCamera = async () => {
-    setCameraError(null);
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => {
+        track.stop();
+        track.enabled = false;
+      });
+      streamRef.current = null;
+    }
+    setStream(null);
+    if (videoRef.current) {
+      try {
+        videoRef.current.pause();
+        videoRef.current.srcObject = null;
+      } catch {}
+    }
+    setIsVideoPlaying(false);
+    setTorchOn(false);
+    setHasTorch(false);
+  };
+
+  const attachStreamToVideo = (mediaStream: MediaStream) => {
+    const el = videoRef.current;
+    if (!el) return;
     try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Camera access is not supported by your current browser.');
+      el.setAttribute('playsinline', 'true');
+      el.setAttribute('webkit-playsinline', 'true');
+      el.playsInline = true;
+      el.muted = true;
+      el.defaultMuted = true;
+      el.autoplay = true;
+      if (el.srcObject !== mediaStream) {
+        el.srcObject = mediaStream;
       }
 
-      const mediaStream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 }
-        },
-        audio: false
+      const attemptPlay = () => {
+        const playPromise = el.play();
+        if (playPromise !== undefined) {
+          playPromise
+            .then(() => {
+              if (el.videoWidth > 0 && el.readyState >= 2) {
+                setIsVideoPlaying(true);
+              }
+            })
+            .catch(() => {
+              if (el.videoWidth > 0 && el.readyState >= 2) {
+                setIsVideoPlaying(true);
+              }
+            });
+        }
+      };
+
+      mediaStream.getVideoTracks().forEach((track) => {
+        track.onunmute = () => attemptPlay();
       });
 
-      setStream(mediaStream);
+      attemptPlay();
+    } catch (e) {
+      console.warn('Error attaching QR camera stream:', e);
+    }
+  };
 
-      if (videoRef.current) {
-        videoRef.current.srcObject = mediaStream;
-        videoRef.current.setAttribute('playsinline', 'true');
-        await videoRef.current.play();
+  // Start Live Camera with multi-tier constraint fallbacks
+  const startCamera = async (targetFacingMode: 'environment' | 'user' = facingMode) => {
+    stopCamera();
+    setCameraError(null);
+    setIsVideoPlaying(false);
+    setIsStreamLoading(true);
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Live camera access is unavailable in this view. Upload a QR image below.');
       }
+
+      let mediaStream: MediaStream | null = null;
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: targetFacingMode },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+      } catch {
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: targetFacingMode } },
+            audio: false
+          });
+        } catch {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false
+          });
+        }
+      }
+
+      if (!mediaStream) {
+        throw new Error('Could not acquire camera stream.');
+      }
+
+      streamRef.current = mediaStream;
+      setStream(mediaStream);
+      setIsStreamLoading(false);
+      attachStreamToVideo(mediaStream);
 
       // Check flashlight/torch support
       const track = mediaStream.getVideoTracks()[0];
-      const capabilities = (track as any).getCapabilities?.();
+      const capabilities = (track as any)?.getCapabilities?.();
       if (capabilities && capabilities.torch) {
         setHasTorch(true);
       }
     } catch (err: any) {
+      setIsStreamLoading(false);
       console.warn('Camera stream error:', err);
       setCameraError(
-        err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError'
-          ? 'Camera permission denied. Please allow camera access in browser settings, or upload a QR image below.'
-          : err.message || 'Unable to access camera.'
+        err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError' || err.name === 'SecurityError'
+          ? 'Camera permission denied. Allow camera access in browser settings, or upload a QR image below.'
+          : err.message || 'Unable to access camera. Upload a QR image below.'
       );
     }
-  };
-
-  const stopCamera = () => {
-    if (stream) {
-      stream.getTracks().forEach((track) => track.stop());
-      setStream(null);
-    }
-    setTorchOn(false);
   };
 
   // Toggle Torch/Flashlight
@@ -255,7 +322,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
           });
 
           if (code && code.data) {
-            playBeep();
+            playQrSuccessChime();
             const parsed = parseQrData(code.data);
             setDecodedResult(parsed);
             stopCamera();
@@ -296,7 +363,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
           setIsProcessingFile(false);
           if (code && code.data) {
-            playBeep();
+            playQrSuccessChime();
             const parsed = parseQrData(code.data);
             setDecodedResult(parsed);
             stopCamera();
@@ -311,11 +378,27 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     e.target.value = '';
   };
 
+  // Keep video element synced with stream & mark playing once frames paint
+  useEffect(() => {
+    if (!stream || !isOpen || decodedResult) return;
+    attachStreamToVideo(stream);
+
+    const frameWatcher = setInterval(() => {
+      const el = videoRef.current;
+      if (el && el.videoWidth > 0 && el.readyState >= 2) {
+        setIsVideoPlaying(true);
+        clearInterval(frameWatcher);
+      }
+    }, 180);
+
+    return () => clearInterval(frameWatcher);
+  }, [stream, isOpen, decodedResult]);
+
   // Manage open / close state
   useEffect(() => {
     if (isOpen) {
       setDecodedResult(null);
-      startCamera();
+      startCamera(facingMode);
     } else {
       stopCamera();
       setDecodedResult(null);
@@ -324,7 +407,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     return () => {
       stopCamera();
     };
-  }, [isOpen]);
+  }, [isOpen, facingMode]);
 
   if (!isOpen) return null;
 
@@ -556,58 +639,126 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
             <div className="relative w-full aspect-square max-w-[320px] rounded-3xl overflow-hidden bg-black border border-white/20 shadow-2xl flex items-center justify-center">
               <video
                 ref={videoRef}
-                className="absolute inset-0 w-full h-full object-cover"
-                muted
+                autoPlay
                 playsInline
+                muted
+                onLoadedMetadata={(e) => {
+                  const vid = e.currentTarget;
+                  vid.play().then(() => {
+                    if (vid.videoWidth > 0) setIsVideoPlaying(true);
+                  }).catch(() => {});
+                }}
+                onLoadedData={(e) => {
+                  if (e.currentTarget.videoWidth > 0) setIsVideoPlaying(true);
+                }}
+                onPlaying={(e) => {
+                  if (e.currentTarget.videoWidth > 0) setIsVideoPlaying(true);
+                }}
+                className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${
+                  stream && isVideoPlaying ? 'opacity-100' : 'opacity-0'
+                }`}
               />
               <canvas ref={canvasRef} className="hidden" />
 
               {/* Viewfinder Target Overlays */}
-              <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-                {/* Dark Vignette Frame */}
-                <div className="w-56 h-56 relative rounded-2xl border-2 border-emerald-400/90 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]">
-                  {/* Glowing Laser Scan Bar */}
-                  <div className="absolute inset-x-1 h-0.5 bg-gradient-to-r from-transparent via-emerald-400 to-transparent shadow-[0_0_10px_#10b981] animate-bounce" />
+              {stream && isVideoPlaying && (
+                <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
+                  {/* Dark Vignette Frame */}
+                  <div className="w-56 h-56 relative rounded-2xl border-2 border-emerald-400/90 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]">
+                    {/* Glowing Laser Scan Bar */}
+                    <div className="absolute inset-x-1 h-0.5 bg-gradient-to-r from-transparent via-emerald-400 to-transparent shadow-[0_0_10px_#10b981] animate-bounce" />
 
-                  {/* Corner Target Markers */}
-                  <div className="absolute top-0 left-0 w-4 h-4 border-t-4 border-l-4 border-emerald-400 -mt-0.5 -ml-0.5 rounded-tl-sm" />
-                  <div className="absolute top-0 right-0 w-4 h-4 border-t-4 border-r-4 border-emerald-400 -mt-0.5 -mr-0.5 rounded-tr-sm" />
-                  <div className="absolute bottom-0 left-0 w-4 h-4 border-b-4 border-l-4 border-emerald-400 -mb-0.5 -ml-0.5 rounded-bl-sm" />
-                  <div className="absolute bottom-0 right-0 w-4 h-4 border-b-4 border-r-4 border-emerald-400 -mb-0.5 -mr-0.5 rounded-br-sm" />
+                    {/* Corner Target Markers */}
+                    <div className="absolute top-0 left-0 w-4 h-4 border-t-4 border-l-4 border-emerald-400 -mt-0.5 -ml-0.5 rounded-tl-sm" />
+                    <div className="absolute top-0 right-0 w-4 h-4 border-t-4 border-r-4 border-emerald-400 -mt-0.5 -mr-0.5 rounded-tr-sm" />
+                    <div className="absolute bottom-0 left-0 w-4 h-4 border-b-4 border-l-4 border-emerald-400 -mb-0.5 -ml-0.5 rounded-bl-sm" />
+                    <div className="absolute bottom-0 right-0 w-4 h-4 border-b-4 border-r-4 border-emerald-400 -mb-0.5 -mr-0.5 rounded-br-sm" />
+                  </div>
                 </div>
-              </div>
+              )}
 
-              {/* Torch button overlay */}
-              {hasTorch && (
-                <button
-                  type="button"
-                  onClick={toggleTorch}
-                  className={`absolute top-3 right-3 p-2.5 rounded-full border transition-all cursor-pointer ${
-                    torchOn
-                      ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-lg shadow-amber-400/30'
-                      : 'bg-black/60 text-white/80 border-white/20 hover:bg-black/80'
-                  }`}
-                  title="Toggle Flashlight"
-                >
-                  <Flashlight size={18} />
-                </button>
+              {/* Camera Controls Overlay: Switch Camera & Torch */}
+              {stream && (
+                <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFacingMode(prev => (prev === 'environment' ? 'user' : 'environment'))}
+                    className="p-2.5 rounded-full bg-black/60 text-white/90 border border-white/20 hover:bg-black/80 transition-all cursor-pointer"
+                    title="Switch Camera (Front / Back)"
+                    aria-label="Switch Camera"
+                  >
+                    <RefreshCw size={16} />
+                  </button>
+                  {hasTorch && (
+                    <button
+                      type="button"
+                      onClick={toggleTorch}
+                      className={`p-2.5 rounded-full border transition-all cursor-pointer ${
+                        torchOn
+                          ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-lg shadow-amber-400/30'
+                          : 'bg-black/60 text-white/80 border-white/20 hover:bg-black/80'
+                      }`}
+                      title="Toggle Flashlight"
+                      aria-label="Toggle Flashlight"
+                    >
+                      <Flashlight size={16} />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Paused stream resume overlay (Android Chrome autoplay guard) */}
+              {stream && !isVideoPlaying && !cameraError && (
+                <div className="absolute inset-0 z-10 p-5 bg-slate-900/90 flex flex-col items-center justify-center text-center space-y-3">
+                  <Camera size={28} className="text-emerald-400 animate-pulse" />
+                  <div className="text-xs font-bold text-white">Starting Live QR Camera...</div>
+                  <p className="text-[11px] text-slate-400 max-w-xs">
+                    If the preview pauses on mobile, tap below to resume the live feed or upload a QR photo.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => attachStreamToVideo(stream)}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer shadow-md"
+                  >
+                    Tap to Resume Live Feed
+                  </button>
+                </div>
               )}
 
               {/* Loading or Permission Error fallback */}
-              {cameraError && (
-                <div className="absolute inset-0 p-5 bg-slate-900/95 flex flex-col items-center justify-center text-center space-y-3">
-                  <div className="w-12 h-12 rounded-full bg-rose-500/20 text-rose-400 flex items-center justify-center">
-                    <AlertCircle size={24} />
-                  </div>
-                  <div className="text-xs text-rose-300 max-w-xs">{cameraError}</div>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Upload size={14} />
-                    <span>Upload QR Image Instead</span>
-                  </button>
+              {(cameraError || (!stream && isStreamLoading)) && (
+                <div className="absolute inset-0 z-20 p-5 bg-slate-900/95 flex flex-col items-center justify-center text-center space-y-3">
+                  {cameraError ? (
+                    <>
+                      <div className="w-12 h-12 rounded-full bg-rose-500/20 text-rose-400 flex items-center justify-center">
+                        <AlertCircle size={24} />
+                      </div>
+                      <div className="text-xs text-rose-300 max-w-xs">{cameraError}</div>
+                      <div className="flex items-center gap-2 flex-wrap justify-center">
+                        <button
+                          type="button"
+                          onClick={() => startCamera(facingMode)}
+                          className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <RefreshCw size={13} />
+                          <span>Retry Camera</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Upload size={13} />
+                          <span>Upload QR Image</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <Camera size={28} className="text-blue-400 animate-pulse" />
+                      <div className="text-xs font-bold text-white">Initializing Camera...</div>
+                    </>
+                  )}
                 </div>
               )}
             </div>

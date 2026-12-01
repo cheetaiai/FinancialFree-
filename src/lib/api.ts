@@ -18,7 +18,10 @@ import {
   GitRepoStatus,
   ShoppingSpend,
   VerifiedShoppingBill,
-  PublicShareData
+  PublicShareData,
+  AdminNotification,
+  AdminNotificationSoundType,
+  OfflineUpdateBundle
 } from '../types';
 import {
   storePersonInFirestore,
@@ -373,15 +376,15 @@ export const api = {
     }),
 
   forgotPassword: (email: string) =>
-    request<{ success: boolean; message: string; code?: string }>('/api/auth/forgot-password', {
+    request<{ success: boolean; message: string; code?: string; resetPath?: string }>('/api/auth/forgot-password', {
       method: 'POST',
       body: JSON.stringify({ email })
     }),
 
-  resetPassword: (email: string, code: string, newPassword: string) =>
+  resetPassword: (email: string, code: string, newPassword: string, resetToken?: string) =>
     request<{ success: boolean; message: string }>('/api/auth/reset-password', {
       method: 'POST',
-      body: JSON.stringify({ email, code, newPassword })
+      body: JSON.stringify({ email, code, newPassword, resetToken })
     }),
 
   // Admin User Management & Registration Approvals
@@ -435,14 +438,20 @@ export const api = {
     }),
 
   sendVerificationCode: () =>
-    request<{ success: boolean; message: string; code?: string }>('/api/auth/send-verification-code', {
+    request<{ success: boolean; message: string; code?: string; verificationPath?: string }>('/api/auth/send-verification-code', {
       method: 'POST'
     }),
 
   verifyEmail: (code: string) =>
-    request<{ success: boolean; message: string }>('/api/auth/verify-email', {
+    request<{ success: boolean; message: string; user?: User }>('/api/auth/verify-email', {
       method: 'POST',
       body: JSON.stringify({ code })
+    }),
+
+  verifyEmailByLink: (token: string, email?: string) =>
+    request<{ success: boolean; message: string; user?: User }>('/api/auth/verify-email-link', {
+      method: 'POST',
+      body: JSON.stringify({ token, email })
     }),
 
   firebaseLogin: (data: { uid: string; email?: string | null; displayName?: string | null; photoURL?: string | null; idToken?: string }) =>
@@ -1127,6 +1136,31 @@ export const api = {
 
   acknowledgeAppUpdate: () =>
     request<{ success: boolean; message: string }>('/api/app-update/acknowledge', {
+      method: 'POST'
+    }),
+
+  getOfflineUpdateBundle: () =>
+    request<OfflineUpdateBundle>('/api/app-update/offline-bundle'),
+
+  // Admin & User Notifications
+  sendAdminNotification: (payload: {
+    title: string;
+    body: string;
+    targetUserId?: string;
+    soundType?: AdminNotificationSoundType;
+    priority?: 'normal' | 'high';
+    includeApkUpdate?: boolean;
+  }) =>
+    request<{ success: boolean; notification: AdminNotification }>('/api/admin/notifications', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  getNotifications: () =>
+    request<{ notifications: AdminNotification[] }>('/api/notifications'),
+
+  markNotificationRead: (id: string) =>
+    request<{ success: boolean }>(`/api/notifications/${id}/read`, {
       method: 'POST'
     }),
 

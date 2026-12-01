@@ -11,13 +11,15 @@ interface FinancialFreeDirectoryProps {
   onSelectPerson?: (personId: string) => void;
   onRefreshParent?: () => void;
   onOpenAddPersonModal?: () => void;
+  embedded?: boolean;
 }
 
 export default function FinancialFreeDirectory({
   people: externalPeople,
   onSelectPerson,
   onRefreshParent,
-  onOpenAddPersonModal
+  onOpenAddPersonModal,
+  embedded = false
 }: FinancialFreeDirectoryProps) {
   // 1. Initialize state directly from localVault and localStorage (strictly real people only)
   const [people, setPeople] = useState<any[]>(() => {
@@ -265,60 +267,64 @@ export default function FinancialFreeDirectory({
 
   return (
     <div className="w-full text-slate-900 dark:text-white font-sans">
-      {/* Top Header */}
-      <div className="flex items-center justify-between py-3 border-b border-slate-200 dark:border-gray-800">
-        <div className="flex items-center space-x-2.5">
-          <div className="w-8 h-8 rounded-lg bg-emerald-600 dark:bg-emerald-700/80 text-white flex items-center justify-center font-bold text-xs shadow-xs">
-            FIN
-          </div>
-          <div>
-            <h1 className="text-base font-semibold leading-tight">FinancialFree Directory</h1>
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full font-medium border border-emerald-500/20">
-                <CheckCircle2 size={10} className="text-emerald-500" />
-                Cloud + Local Vault Protected
-              </span>
+      {!embedded && (
+        <>
+          {/* Top Header */}
+          <div className="flex items-center justify-between py-3 border-b border-slate-200 dark:border-gray-800">
+            <div className="flex items-center space-x-2.5">
+              <div className="w-8 h-8 rounded-lg bg-emerald-600 dark:bg-emerald-700/80 text-white flex items-center justify-center font-bold text-xs shadow-xs">
+                FIN
+              </div>
+              <div>
+                <h1 className="text-base font-semibold leading-tight">FinancialFree Directory</h1>
+                <div className="flex items-center gap-1.5 mt-0.5">
+                  <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full font-medium border border-emerald-500/20">
+                    <CheckCircle2 size={10} className="text-emerald-500" />
+                    Cloud + Local Vault Protected
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
 
-      {/* Directory Title Section */}
-      <div className="mt-5">
-        <p className="text-xs uppercase tracking-wider text-slate-500 dark:text-gray-400 font-semibold">
-          DIRECTORY
-        </p>
-        <h2 className="text-2xl font-bold mt-1 tracking-tight">
-          People ({filteredPeople.length})
-        </h2>
-        <p className="text-sm text-slate-500 dark:text-gray-400 mt-0.5">
-          Borrower contacts, categories, and personal financial balance profiles.
-        </p>
-      </div>
+          {/* Directory Title Section */}
+          <div className="mt-5">
+            <p className="text-xs uppercase tracking-wider text-slate-500 dark:text-gray-400 font-semibold">
+              DIRECTORY
+            </p>
+            <h2 className="text-2xl font-bold mt-1 tracking-tight">
+              People ({filteredPeople.length})
+            </h2>
+            <p className="text-sm text-slate-500 dark:text-gray-400 mt-0.5">
+              Borrower contacts, categories, and personal financial balance profiles.
+            </p>
+          </div>
 
-      {/* Actions */}
-      <div className="flex items-center space-x-2.5 mt-4">
-        <button
-          type="button"
-          onClick={handleExportPdf}
-          className="flex-1 flex items-center justify-center space-x-1.5 bg-white dark:bg-[#161b22] hover:bg-slate-50 dark:hover:bg-gray-800 border border-slate-200 dark:border-gray-700 rounded-xl py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 shadow-xs transition-colors cursor-pointer"
-        >
-          <FileDown size={14} />
-          <span>Export Directory (PDF)</span>
-        </button>
+          {/* Actions */}
+          <div className="flex items-center space-x-2.5 mt-4">
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              className="flex-1 flex items-center justify-center space-x-1.5 bg-white dark:bg-[#161b22] hover:bg-slate-50 dark:hover:bg-gray-800 border border-slate-200 dark:border-gray-700 rounded-xl py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 shadow-xs transition-colors cursor-pointer"
+            >
+              <FileDown size={14} />
+              <span>Export Directory (PDF)</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => onOpenAddPersonModal ? onOpenAddPersonModal() : setIsModalOpen(true)}
-          className="flex-1 flex items-center justify-center space-x-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl py-2.5 text-xs font-semibold shadow-md shadow-blue-600/20 transition-all cursor-pointer"
-        >
-          <UserPlus size={14} />
-          <span>Add Person</span>
-        </button>
-      </div>
+            <button
+              type="button"
+              onClick={() => onOpenAddPersonModal ? onOpenAddPersonModal() : setIsModalOpen(true)}
+              className="flex-1 flex items-center justify-center space-x-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl py-2.5 text-xs font-semibold shadow-md shadow-blue-600/20 transition-all cursor-pointer"
+            >
+              <UserPlus size={14} />
+              <span>Add Person</span>
+            </button>
+          </div>
+        </>
+      )}
 
       {/* Search Input */}
-      <div className="relative mt-4">
+      <div className={`relative ${embedded ? 'mt-1' : 'mt-4'}`}>
         <Search
           size={16}
           className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-gray-400"
@@ -353,9 +359,10 @@ export default function FinancialFreeDirectory({
 
         {/* Category Filters */}
         <div className="flex space-x-2 overflow-x-auto pb-1 text-xs no-scrollbar">
-          {["All Categories", "Friends", "Family", "General"].map((cat) => (
+          {["All Categories", "Friends", "Family", "Business", "Colleagues", "Neighbours", "General", "Other"].map((cat) => (
             <button
               key={cat}
+              type="button"
               onClick={() => setSelectedCategory(cat)}
               className={`px-3 py-1.5 rounded-full border whitespace-nowrap transition-colors cursor-pointer ${
                 selectedCategory === cat
@@ -535,7 +542,11 @@ export default function FinancialFreeDirectory({
                   >
                     <option value="Friends">Friends</option>
                     <option value="Family">Family</option>
+                    <option value="Business">Business</option>
+                    <option value="Colleagues">Colleagues</option>
+                    <option value="Neighbours">Neighbours</option>
                     <option value="General">General</option>
+                    <option value="Other">Other</option>
                   </select>
                 </div>
 

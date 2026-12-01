@@ -19,17 +19,17 @@ export const QuickAddRadialMenu: React.FC<QuickAddRadialMenuProps> = ({
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
+    const handleClickOutside = (e: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setIsOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
+    return () => document.removeEventListener('pointerdown', handleClickOutside);
   }, []);
 
   return (
-    <div ref={menuRef} className="relative z-40">
+    <div ref={menuRef} className="relative z-50">
       {/* Floating Action Menu Options */}
       <AnimatePresence>
         {isOpen && (
@@ -40,10 +40,10 @@ export const QuickAddRadialMenu: React.FC<QuickAddRadialMenuProps> = ({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setIsOpen(false)}
-              className="fixed inset-0 bg-black/20 backdrop-blur-[2px] z-30 pointer-events-auto"
+              className="fixed inset-0 bg-black/25 backdrop-blur-[2px] z-40 pointer-events-auto"
             />
 
-            <div className="absolute bottom-16 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2.5 z-40 min-w-[210px] pointer-events-auto">
+            <div className="absolute bottom-16 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2.5 z-50 min-w-[220px] max-w-[calc(100vw-2rem)] pointer-events-auto">
               {/* Option: Scan QR Code */}
               {onOpenScanQrModal && (
                 <motion.button
@@ -136,11 +136,13 @@ export const QuickAddRadialMenu: React.FC<QuickAddRadialMenuProps> = ({
 
       {/* Main Trigger Button */}
       <motion.button
+        type="button"
         whileHover={{ scale: 1.08 }}
         whileTap={{ scale: 0.92 }}
-        onClick={() => setIsOpen(!isOpen)}
-        className="w-13 h-13 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/30 border border-white/30 cursor-pointer relative z-40"
+        onClick={() => setIsOpen(prev => !prev)}
+        className="w-13 h-13 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/30 border border-white/30 cursor-pointer relative z-50"
         aria-label="Quick Add"
+        aria-expanded={isOpen}
       >
         <motion.div animate={{ rotate: isOpen ? 45 : 0 }} transition={{ duration: 0.2 }}>
           <Plus size={24} strokeWidth={2.5} />

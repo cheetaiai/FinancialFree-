@@ -24,13 +24,13 @@ export const PerformanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [isLowEndDevice, setIsLowEndDevice] = useState<boolean>(false);
   const [isBatterySaverActive, setIsBatterySaverActive] = useState<boolean>(false);
 
-  // Detect low-end hardware capabilities
+  // Detect low-end / 4GB RAM hardware capabilities for stability
   useEffect(() => {
     try {
       const concurrency = navigator.hardwareConcurrency || 4;
       const deviceMemory = (navigator as any).deviceMemory || 4;
-      // If <= 4 cores or <= 4GB RAM, classify as power-sensitive / lower-tier mobile device
-      const isLowTier = concurrency <= 4 || deviceMemory <= 3;
+      // Classify <= 4 cores or <= 4GB RAM phones for smooth battery & blur optimization
+      const isLowTier = concurrency <= 4 || deviceMemory <= 4;
       setIsLowEndDevice(isLowTier);
     } catch {
       setIsLowEndDevice(false);
@@ -40,15 +40,20 @@ export const PerformanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
   // Monitor Battery Status API (standard on Chrome, Android Chromium, Edge)
   useEffect(() => {
     let batteryInstance: any = null;
+    let updateBatteryRef: (() => void) | null = null;
+    let isMounted = true;
 
     if ('getBattery' in navigator) {
       (navigator as any).getBattery().then((battery: any) => {
+        if (!isMounted) return;
         batteryInstance = battery;
 
         const updateBattery = () => {
+          if (!isMounted) return;
           setBatteryLevel(battery.level);
           setIsCharging(battery.charging);
         };
+        updateBatteryRef = updateBattery;
 
         updateBattery();
         battery.addEventListener('chargingchange', updateBattery);
@@ -59,10 +64,11 @@ export const PerformanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
 
     return () => {
-      if (batteryInstance) {
+      isMounted = false;
+      if (batteryInstance && updateBatteryRef) {
         try {
-          batteryInstance.removeEventListener('chargingchange', () => {});
-          batteryInstance.removeEventListener('levelchange', () => {});
+          batteryInstance.removeEventListener('chargingchange', updateBatteryRef);
+          batteryInstance.removeEventListener('levelchange', updateBatteryRef);
         } catch {}
       }
     };

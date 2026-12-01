@@ -1,6 +1,12 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+  }
+
   :root {
     --glass-bg-primary: rgba(255, 255, 255, 0.96);
     --glass-bg-secondary: rgba(248, 250, 252, 0.92);
@@ -19,11 +25,11 @@
   }
 
   .dark {
-    --glass-bg-primary: rgba(18, 22, 34, 0.82);
-    --glass-bg-secondary: rgba(24, 30, 46, 0.65);
-    --glass-bg-floating: rgba(15, 20, 32, 0.95);
+    --glass-bg-primary: rgba(18, 22, 34, 0.86);
+    --glass-bg-secondary: rgba(24, 30, 46, 0.72);
+    --glass-bg-floating: rgba(15, 20, 32, 0.96);
     --glass-border: rgba(255, 255, 255, 0.12);
-    --glass-border-subtle: rgba(255, 255, 255, 0.06);
+    --glass-border-subtle: rgba(255, 255, 255, 0.07);
     --glass-shadow: 0 12px 35px -5px rgba(0, 0, 0, 0.55);
     --glass-glow: 0 0 25px rgba(96, 165, 250, 0.18);
     --glass-blur-val: 24px;
@@ -43,6 +49,11 @@
     --glass-saturate-val: 110% !important;
   }
 
+  .perf-battery-saver .liquid-sheen-effect::after {
+    animation: none !important;
+    display: none !important;
+  }
+
   /* Smooth light / dark mode transitions */
   html.theme-transitioning,
   html.theme-transitioning *,
@@ -57,7 +68,7 @@
 
   body {
     min-height: 100vh;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Helvetica, Arial, sans-serif;
     color: #090d16;
     background-color: var(--bg-mesh-1);
     background-image: 
@@ -79,22 +90,22 @@
   }
 
   /* UNIVERSAL DUAL LIGHT/DARK CONTRAST CONSTITUTION */
-  /* In Light Mode: ALL words, text, headings, badges, labels must be DARK / BLACK */
+  /* In Light Mode: default typography is crisp dark/black, while preserving explicit white text on colored CTAs */
   html:not(.dark) {
     color: #090d16;
   }
   html:not(.dark) body {
-    color: #090d16 !important;
+    color: #090d16;
   }
-  html:not(.dark) h1,
-  html:not(.dark) h2,
-  html:not(.dark) h3,
-  html:not(.dark) h4,
-  html:not(.dark) h5,
-  html:not(.dark) h6,
-  html:not(.dark) strong,
-  html:not(.dark) b {
-    color: #000000 !important;
+  html:not(.dark) h1:not(.text-white):not([class*="bg-clip-text"]),
+  html:not(.dark) h2:not(.text-white):not([class*="bg-clip-text"]),
+  html:not(.dark) h3:not(.text-white):not([class*="bg-clip-text"]),
+  html:not(.dark) h4:not(.text-white):not([class*="bg-clip-text"]),
+  html:not(.dark) h5:not(.text-white),
+  html:not(.dark) h6:not(.text-white),
+  html:not(.dark) strong:not(.text-white),
+  html:not(.dark) b:not(.text-white) {
+    color: #000000;
   }
   html:not(.dark) p:not([class*="text-emerald"]):not([class*="text-green"]):not([class*="text-rose"]):not([class*="text-red"]):not([class*="text-blue"]):not([class*="text-white"]):not([class*="text-amber"]),
   html:not(.dark) label:not([class*="text-white"]),
@@ -106,8 +117,8 @@
     color: #090d16;
   }
 
-  /* Force all muted slate/gray/zinc text classes to pitch-dark legible slate/black in light mode */
-  html:not(.dark) .text-slate-400,
+  /* Force muted light-mode slate/gray/zinc text to crisp dark slate/black (skipping elements inside dark containers) */
+  html:not(.dark) .text-slate-400:not(.text-white *),
   html:not(.dark) .text-slate-500,
   html:not(.dark) .text-slate-600,
   html:not(.dark) .text-slate-700,
@@ -118,31 +129,41 @@
   html:not(.dark) .text-zinc-400,
   html:not(.dark) .text-zinc-500,
   html:not(.dark) .text-zinc-600 {
-    color: #0f172a !important; /* Pitch dark slate/black - crystal clear readability! */
+    color: #0f172a;
   }
 
   html:not(.dark) .text-slate-300,
   html:not(.dark) .text-gray-300,
   html:not(.dark) .text-zinc-300 {
-    color: #1e293b !important;
+    color: #1e293b;
   }
 
-  /* In Dark Mode: ALL words, text, headings, badges, labels must be BRIGHT WHITE / CRISP SILVER */
+  /* Ensure dark overlays/cards inside light mode keep bright readable text */
+  html:not(.dark) .bg-slate-900,
+  html:not(.dark) .bg-slate-900 *,
+  html:not(.dark) .bg-slate-950,
+  html:not(.dark) .bg-slate-950 *,
+  html:not(.dark) .bg-black,
+  html:not(.dark) .bg-black * {
+    color: inherit;
+  }
+
+  /* In Dark Mode: ALL words, text, headings, badges, labels are bright white / crisp silver */
   html.dark {
     color: #ffffff;
   }
   html.dark body {
-    color: #ffffff !important;
+    color: #ffffff;
   }
-  html.dark h1,
-  html.dark h2,
-  html.dark h3,
-  html.dark h4,
+  html.dark h1:not([class*="bg-clip-text"]),
+  html.dark h2:not([class*="bg-clip-text"]),
+  html.dark h3:not([class*="bg-clip-text"]),
+  html.dark h4:not([class*="bg-clip-text"]),
   html.dark h5,
   html.dark h6,
   html.dark strong,
   html.dark b {
-    color: #ffffff !important;
+    color: #ffffff;
   }
 
   html.dark .text-slate-400,
@@ -151,18 +172,18 @@
   html.dark .text-gray-500,
   html.dark .text-zinc-400,
   html.dark .text-zinc-500 {
-    color: #e2e8f0 !important; /* Crisp silver-white - crystal clear readability! */
+    color: #e2e8f0;
   }
 
   html.dark .text-slate-300,
   html.dark .text-gray-300,
   html.dark .text-zinc-300 {
-    color: #f8fafc !important; /* Bright white */
+    color: #f8fafc;
   }
 
   html.dark .text-slate-200,
   html.dark .text-gray-200 {
-    color: #ffffff !important;
+    color: #ffffff;
   }
 }
 
@@ -217,7 +238,6 @@
 /* Glass Specular Rim Effect */
 .liquid-glass-specular {
   position: relative;
-  overflow: hidden;
 }
 
 .liquid-glass-specular::before {
@@ -229,10 +249,20 @@
   height: 1px;
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
   pointer-events: none;
+  z-index: 1;
 }
 
 .dark .liquid-glass-specular::before {
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.25), transparent);
+}
+
+/* Typography Numeric & Mono Utilities */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+code, pre, .font-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 /* Mobile Touch Target Standards (Apple & Android Guidelines: min 44px) */
@@ -357,3 +387,93 @@
   );
 }
 
+/* ================= OS-STYLE REAL LIQUID GLASS NAVIGATION ================= */
+.os-liquid-nav {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.78), rgba(248, 250, 252, 0.65));
+  backdrop-filter: blur(28px) saturate(210%);
+  -webkit-backdrop-filter: blur(28px) saturate(210%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 12px 32px -8px rgba(15, 23, 42, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.05),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(148, 163, 184, 0.25);
+  position: relative;
+}
+
+.dark .os-liquid-nav {
+  background: linear-gradient(135deg, rgba(16, 22, 38, 0.76), rgba(10, 15, 28, 0.68));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 18px 44px -10px rgba(0, 0, 0, 0.72),
+    inset 0 1px 1px rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.os-liquid-dock {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(241, 245, 249, 0.74));
+  backdrop-filter: blur(32px) saturate(220%);
+  -webkit-backdrop-filter: blur(32px) saturate(220%);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 20px 50px -10px rgba(15, 23, 42, 0.22),
+    0 0 0 1px rgba(148, 163, 184, 0.15),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.95);
+}
+
+.dark .os-liquid-dock {
+  background: linear-gradient(180deg, rgba(22, 29, 48, 0.82), rgba(12, 16, 29, 0.86));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 24px 60px -12px rgba(0, 0, 0, 0.85),
+    0 0 30px rgba(59, 130, 246, 0.12),
+    inset 0 1px 1px rgba(255, 255, 255, 0.2);
+}
+
+.os-liquid-pill {
+  background: linear-gradient(145deg, rgba(59, 130, 246, 0.16), rgba(99, 102, 241, 0.12));
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  box-shadow:
+    0 4px 12px -2px rgba(37, 99, 235, 0.18),
+    inset 0 1px 1px rgba(255, 255, 255, 0.7);
+}
+
+.dark .os-liquid-pill {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.16), rgba(96, 165, 250, 0.14));
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 4px 14px -2px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+/* ================= SKELETON SHIMMER LOADERS ================= */
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(226, 232, 240, 0.7) 25%,
+    rgba(248, 250, 252, 0.95) 50%,
+    rgba(226, 232, 240, 0.7) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.35s infinite ease-in-out;
+}
+
+.dark .skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(30, 41, 59, 0.7) 25%,
+    rgba(51, 65, 85, 0.9) 50%,
+    rgba(30, 41, 59, 0.7) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.35s infinite ease-in-out;
+}

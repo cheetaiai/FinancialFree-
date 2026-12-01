@@ -3,6 +3,10 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
   signOut,
   onAuthStateChanged,
   sendPasswordResetEmail,
@@ -14,7 +18,7 @@ import { getFirestore, Firestore } from 'firebase/firestore';
 
 const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : ({} as Record<string, any>);
 
-// New Firebase Web App configuration provided by user
+// Firebase Web App configuration (financialfreestudio)
 export const firebaseConfig = {
   apiKey: (env.VITE_FIREBASE_API_KEY as string) || "AIzaSyCAiGwtVgGpUj6HfPVtRP9qmAIn3iahJdo",
   authDomain: (env.VITE_FIREBASE_AUTH_DOMAIN as string) || "financialfreestudio.firebaseapp.com",
@@ -51,6 +55,10 @@ export const isFirebaseConfigured = !!(authInstance && firestoreInstance);
 
 export {
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
   signOut,
   onAuthStateChanged,
   sendPasswordResetEmail,

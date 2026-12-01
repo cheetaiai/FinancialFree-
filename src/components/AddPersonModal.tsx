@@ -15,6 +15,8 @@ interface AddPersonModalProps {
   onClose: () => void;
   onSuccess: (person: Person) => void;
   editPerson?: Person | null;
+  initialFullName?: string;
+  initialPhone?: string;
 }
 
 const CATEGORIES = ['Friends', 'Family', 'Business', 'Colleagues', 'Neighbours', 'Other'];
@@ -32,7 +34,9 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
   isOpen,
   onClose,
   onSuccess,
-  editPerson = null
+  editPerson = null,
+  initialFullName = '',
+  initialPhone = ''
 }) => {
   const { showToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -62,8 +66,8 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
       setAvatarColor(editPerson.avatar_color || '#3B82F6');
       setAvatarUrl(editPerson.avatar_url || '');
     } else {
-      setFullName('');
-      setPhone('');
+      setFullName(initialFullName || '');
+      setPhone(initialPhone || '');
       setEmail('');
       setAddress('');
       setNotes('');
@@ -72,7 +76,7 @@ export const AddPersonModal: React.FC<AddPersonModalProps> = ({
       setAvatarUrl('');
     }
     setError('');
-  }, [editPerson, isOpen]);
+  }, [editPerson, initialFullName, initialPhone, isOpen]);
 
   // Handle avatar image upload
   const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { formatCurrency, formatTransactionRef } from '../../lib/formatters';
 import { ArrowUpRight, ArrowDownLeft, X, AlertCircle, Sparkles, Check, Copy, Volume2, Coins } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
-import { playTickSound, playGivenMoneySound, playReturnMoneySound } from '../../lib/soundEffects';
+import { playGivenMoneySound, playReturnMoneySound } from '../../lib/soundEffects';
 
 export interface PaymentAnimationData {
   status: 'success' | 'failed';
@@ -32,9 +32,6 @@ export const PaymentAnimationModal: React.FC<PaymentAnimationModalProps> = ({
   useEffect(() => {
     if (isOpen && data) {
       if (data.status === 'success') {
-        // Play tactile tick sound for the drawing checkmark
-        playTickSound();
-
         // Play appropriate payment or return money (Mixkit gold coin) sound effect
         if (data.type === 'given') {
           setTimeout(() => playGivenMoneySound(), 60);
@@ -114,7 +111,6 @@ export const PaymentAnimationModal: React.FC<PaymentAnimationModalProps> = ({
                   whileHover={{ scale: 1.06 }}
                   whileTap={{ scale: 0.94 }}
                   onClick={() => {
-                    playTickSound();
                     if (isGiven) playGivenMoneySound();
                     else playReturnMoneySound();
                   }}
@@ -197,7 +193,6 @@ export const PaymentAnimationModal: React.FC<PaymentAnimationModalProps> = ({
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
                     onClick={() => {
-                      playTickSound();
                       playGivenMoneySound();
                     }}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-500/10 hover:bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/25 text-xs font-bold transition-all cursor-pointer shadow-xs"
@@ -213,7 +208,6 @@ export const PaymentAnimationModal: React.FC<PaymentAnimationModalProps> = ({
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
                     onClick={() => {
-                      playTickSound();
                       playReturnMoneySound();
                     }}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/25 text-xs font-bold transition-all cursor-pointer shadow-xs"

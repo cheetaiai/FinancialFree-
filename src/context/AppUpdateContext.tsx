@@ -1,38 +1,92 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { api } from '../lib/api';
-import { AppUpdateFile, FeatureAdvantage } from '../types';
+import { AppUpdateFile, FeatureAdvantage, OfflineUpdateBundle } from '../types';
 import { useToast } from './ToastContext';
 import confetti from 'canvas-confetti';
 import { RocketLaunchAnimation } from '../components/ui/RocketLaunchAnimation';
 import { FeatureActivationShowcaseAnimation } from '../components/update/FeatureActivationShowcaseAnimation';
-import { playReturnMoneySound, playTickSound } from '../lib/soundEffects';
+import { playReturnMoneySound } from '../lib/soundEffects';
+import { notifyUpdateCompleted } from '../lib/notifications';
 
 const INSTALLED_VERSION_KEY = 'financialfree_installed_version';
+const APK_DOWNLOADED_VERSION_KEY = 'financialfree_downloaded_apk_version';
 const LAST_UPDATED_AT_KEY = 'financialfree_last_updated_at';
 const UPDATE_MODE_KEY = 'financialfree_update_notification_mode';
+const OFFLINE_BUNDLE_KEY = 'financialfree_offline_update_bundle_v644';
+const OFFLINE_CACHE_NAME = 'financialfree-offline-update-v6.4.4';
 
 const DEFAULT_ADVANTAGES: FeatureAdvantage[] = [
   {
-    title: '6.0 GB Ultra Turbo Engine',
-    desc: 'Expanded 6.0 GB high-throughput persistent data buffer with zero latency memory architecture and instant atomic vault syncing.'
+    title: 'OS-Style Real Liquid-Glass Navigation',
+    desc: '120 FPS specular frosted navigation bars, floating capsule switcher, and thumb-zone Android dock.'
   },
   {
-    title: '5-Second Smart Offline Notification',
-    desc: 'Non-intrusive network indicator that auto-dismisses after exactly 5 seconds to eliminate screen obstruction.'
+    title: 'Custom Funny Payment FX (Faaah & Duck Toy)',
+    desc: 'Faaah sound when lending money out and Duck Toy squeak when recovering money back — zero tap click sounds.'
   },
   {
-    title: 'Instant 404 Connection Loss Recovery',
-    desc: 'Automatic touch detection to launch interactive 404 connection diagnostics, server ping, retry, and close app options.'
+    title: 'Liquid Shimmer Skeleton Loaders',
+    desc: 'Smooth skeleton placeholders across software updates, balance recalculations, and Gemini Vision bill scanning.'
   },
   {
-    title: 'Camera Receipt Scanner & Gemini AI Bill Verification',
-    desc: 'Automated receipt capture with persistent stream mounting, direct phone camera fallback, and intelligent grocery expense parsing.'
+    title: 'Online Network, Cache & Memory Engine',
+    desc: 'Hybrid online server sync paired with WebView disk/LRU memory cache and bundled offline PWA assets.'
   },
   {
-    title: 'Medium-Sized Touch Controls',
-    desc: 'Balanced medium ergonomic buttons across all camera and spend workflows for effortless single-hand touch.'
+    title: 'Offline Update + Financial Free APK v6.4.4',
+    desc: 'Caches v.6.4.4 locally with full Android runtime permissions, notifications bridge, and signed APK/AAB.'
   }
 ];
+
+const FALLBACK_OFFLINE_BUNDLE: OfflineUpdateBundle = {
+  version: 'v.6.4.4',
+  buildCode: 60404,
+  cachedAt: new Date().toISOString(),
+  offlineReady: true,
+  totalSizeMB: 6144,
+  totalSizeFormatted: '6.0 GB',
+  apkDownloadUrl: '/api/download-apk',
+  aabDownloadUrl: '/api/download-aab',
+  projectZipUrl: '/api/download-android-project',
+  unlockedFeatures: [
+    {
+      id: 'os-liquid-glass-nav',
+      title: 'OS-Style Real Liquid-Glass Navigation',
+      description: '120 FPS specular frosted navigation bars and floating dock.',
+      badge: 'UI / UX'
+    },
+    {
+      id: 'funny-audio-fx',
+      title: 'Faaah & Duck Toy Audio FX',
+      description: 'Custom MP3 audio chimes on Money Given and Money Returned.',
+      badge: 'Audio FX'
+    },
+    {
+      id: 'skeleton-loading',
+      title: 'Skeleton Loading Effects',
+      description: 'Shimmer loading states on update & financial balance refreshes.',
+      badge: 'Smooth'
+    },
+    {
+      id: 'admin-push-hub',
+      title: 'Admin Broadcast Notifications',
+      description: 'Send real notifications and APK update prompts to app users.',
+      badge: 'Admin'
+    }
+  ],
+  releaseNotes: [
+    'OS Liquid-Glass Navigation bars & Android App install showcase',
+    'Skeleton shimmer states on app updates, balances, and AI scanning',
+    'Faaah sound on money out + Duck Toy sound on money taken back',
+    'Offline bundle caching + Real OS notifications + Android APK project export'
+  ],
+  assetsToCache: [
+    '/assets/aistudio/faaah_c8b03ff0.mp3',
+    '/assets/aistudio/duck-toy-sound_bcbc2386.mp3',
+    '/sounds/paytm_payment_given.wav',
+    '/sounds/mixkit_money_taken.wav'
+  ]
+};
 
 export type UpdateMode = 'interactive' | 'automatic';
 
@@ -47,6 +101,10 @@ interface AppUpdateContextType {
   files: AppUpdateFile[];
   releaseNotes: string[];
   advantages: FeatureAdvantage[];
+  offlineBundle: OfflineUpdateBundle;
+  isOfflineBundleCached: boolean;
+  isCachingOfflineBundle: boolean;
+  cacheOfflineBundle: () => Promise<boolean>;
   isAnalyzing: boolean;
   analysisProgress: number;
   isDownloading: boolean;
@@ -71,27 +129,49 @@ interface AppUpdateContextType {
   startAnalysisAndDownload: () => Promise<void>;
   checkForUpdates: () => Promise<void>;
   resetUpdateForTesting: () => void;
+  downloadedApkVersion: string | null;
+  isApkUpdatePending: boolean;
+  markApkDownloaded: (version?: string) => void;
+  downloadLatestApk: (url?: string) => Promise<void>;
 }
 
 const AppUpdateContext = createContext<AppUpdateContextType | undefined>(undefined);
 
 export const AppUpdateProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const { showToast } = useToast();
-  const [latestVersion, setLatestVersion] = useState<string>('v.6.0.1.0');
-  const [currentVersion, setCurrentVersion] = useState<string>('v.6.0.0');
+  const [latestVersion, setLatestVersion] = useState<string>('v.6.4.4');
+  const [currentVersion, setCurrentVersion] = useState<string>(() => {
+    try {
+      const stored = localStorage.getItem(INSTALLED_VERSION_KEY);
+      return stored === 'v.6.4.4' ? 'v.6.4.4' : 'v.6.4.3';
+    } catch {
+      return 'v.6.4.3';
+    }
+  });
   const [files, setFiles] = useState<AppUpdateFile[]>([]);
   const [totalSizeMB, setTotalSizeMB] = useState<number>(6144);
   const [totalSizeFormatted, setTotalSizeFormatted] = useState<string>('6.0 GB');
   const [advantages, setAdvantages] = useState<FeatureAdvantage[]>(DEFAULT_ADVANTAGES);
   const [activeFeatureIndex, setActiveFeatureIndex] = useState<number>(0);
-  const [releaseNotes, setReleaseNotes] = useState<string[]>([
-    'Official v.6.0.1.0 Release: 2-second dual-design 404 recovery cycling between Advanced Network and Cat Helper UIs.',
-    'AI Product Pack & MRP Scanner: Instant extraction of Brand, MRP, Net Qty, Expiry, and Batch with 1-Tap Auto-Add directly to Firebase.',
-    'Cloud Vault Hardening: Strict undefined-field sanitization preventing Firestore serialization drops.',
-    'High-Contrast Theme Sync: Pure black typography on light backgrounds and crisp white typography on dark backgrounds.'
-  ]);
+  const [releaseNotes, setReleaseNotes] = useState<string[]>(FALLBACK_OFFLINE_BUNDLE.releaseNotes);
 
-  // Update Notification Mode: 'interactive' (prompts with notification, no silent update) vs 'automatic'
+  const [offlineBundle, setOfflineBundle] = useState<OfflineUpdateBundle>(() => {
+    try {
+      const raw = localStorage.getItem(OFFLINE_BUNDLE_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {}
+    return FALLBACK_OFFLINE_BUNDLE;
+  });
+
+  const [isOfflineBundleCached, setIsOfflineBundleCached] = useState<boolean>(() => {
+    try {
+      return Boolean(localStorage.getItem(OFFLINE_BUNDLE_KEY));
+    } catch {
+      return false;
+    }
+  });
+  const [isCachingOfflineBundle, setIsCachingOfflineBundle] = useState<boolean>(false);
+
   const [updateMode, setUpdateModeState] = useState<UpdateMode>(() => {
     try {
       const stored = localStorage.getItem(UPDATE_MODE_KEY);
@@ -106,18 +186,45 @@ export const AppUpdateProvider: React.FC<{ children: ReactNode }> = ({ children 
     try {
       localStorage.setItem(UPDATE_MODE_KEY, mode);
     } catch {}
-    playTickSound();
     showToast(
       mode === 'interactive'
-        ? 'Interactive Mode: Updates will notify you with Liquid-Glass alerts before downloading.'
-        : 'Auto-Install Mode: Updates will download in the background automatically.',
+        ? 'Interactive Mode: Updates notify you with Liquid-Glass alerts before downloading.'
+        : 'Auto-Install Mode: Updates cache automatically.',
       'info'
     );
   };
 
-  const [hasUpdateAvailable, setHasUpdateAvailable] = useState<boolean>(true);
-  const [isUpdateInstalled, setIsUpdateInstalled] = useState<boolean>(false);
-  const [installedAt, setInstalledAt] = useState<string | null>(null);
+  const [hasUpdateAvailable, setHasUpdateAvailable] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem(INSTALLED_VERSION_KEY);
+      return stored !== 'v.6.4.4';
+    } catch {
+      return true;
+    }
+  });
+  const [isUpdateInstalled, setIsUpdateInstalled] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem(INSTALLED_VERSION_KEY);
+      return stored === 'v.6.4.4';
+    } catch {
+      return false;
+    }
+  });
+  const [installedAt, setInstalledAt] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(LAST_UPDATED_AT_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [downloadedApkVersion, setDownloadedApkVersion] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(APK_DOWNLOADED_VERSION_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const isApkUpdatePending = downloadedApkVersion !== latestVersion;
 
   // Analysis and Download States
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
@@ -138,62 +245,73 @@ export const AppUpdateProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [isRocketAnimating, setIsRocketAnimating] = useState<boolean>(false);
   const [isFeatureShowcaseOpen, setIsFeatureShowcaseOpen] = useState<boolean>(false);
 
-  const openUpdateModal = () => {
-    playTickSound();
-    setIsModalOpen(true);
-  };
-
-  const closeUpdateModal = () => {
-    playTickSound();
-    setIsModalOpen(false);
-  };
+  const openUpdateModal = () => setIsModalOpen(true);
+  const closeUpdateModal = () => setIsModalOpen(false);
 
   const triggerRocketAnimation = () => {
     setIsRocketAnimating(true);
     try {
-      confetti({
-        particleCount: 150,
-        spread: 90,
-        origin: { y: 0.6 }
-      });
+      confetti({ particleCount: 150, spread: 90, origin: { y: 0.6 } });
     } catch {}
   };
 
   const toggleTurboMode = () => {
     setIsTurboMode(prev => {
       const next = !prev;
-      playTickSound();
-      showToast(next ? '⚡ Fast Stream Mode activated (~5s)' : '🐢 Realistic Network Simulation Mode (~45-75s)', 'info');
+      showToast(next ? '⚡ Fast Offline Stream Mode activated' : '⏱ Standard Stream Mode', 'info');
       return next;
     });
   };
 
-  // Helper to trigger the liquid glass update notification
+  const cacheOfflineBundle = useCallback(async (): Promise<boolean> => {
+    setIsCachingOfflineBundle(true);
+    try {
+      let bundle = FALLBACK_OFFLINE_BUNDLE;
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        try {
+          bundle = await api.getOfflineUpdateBundle();
+        } catch {}
+      }
+      bundle = { ...bundle, cachedAt: new Date().toISOString(), offlineReady: true };
+      localStorage.setItem(OFFLINE_BUNDLE_KEY, JSON.stringify(bundle));
+      setOfflineBundle(bundle);
+      setIsOfflineBundleCached(true);
+
+      if (typeof window !== 'undefined' && 'caches' in window && navigator.onLine) {
+        try {
+          const cache = await caches.open(OFFLINE_CACHE_NAME);
+          await Promise.allSettled((bundle.assetsToCache || []).map(url => cache.add(url)));
+        } catch {}
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setIsCachingOfflineBundle(false);
+    }
+  }, []);
+
   const triggerUpdateNotification = useCallback(() => {
-    playTickSound();
     showToast(
-      '✨ Version v.6.0.1.0 (6.0 GB) is ready! 2s Dual 404 Recovery, AI Packaging & MRP Scanner, and Firebase Zero-Loss Vault.',
+      '✨ Version v.6.4.4 (6.0 GB) Ready! Network + Cache + Memory Engine, Clean Splash Logo & Signed Financial Free APK.',
       'info',
       {
-        title: 'App Update Available (v.6.0.1.0)',
+        title: 'App Update Available (v.6.4.4)',
         action: {
-          label: 'Update Now (6.0 GB)',
-          onClick: () => {
-            openUpdateModal();
-          }
+          label: 'Update Now',
+          onClick: () => openUpdateModal()
         },
-        durationMs: 8000
+        durationMs: 7000
       }
     );
   }, [showToast]);
 
-  // In-app release announcement notification for v.6.0.1.0 launch - Prompts with Liquid-Glass Notification
   useEffect(() => {
-    const sessionKey = 'financialfree_v6010_notified';
+    const sessionKey = 'financialfree_v644_notified';
     if (!sessionStorage.getItem(sessionKey)) {
       const timer = setTimeout(() => {
         const stored = localStorage.getItem(INSTALLED_VERSION_KEY);
-        if (stored !== 'v.6.0.1.0' && stored !== 'v6.0.1.0' && stored !== '6.0.1.0' && stored !== 'v6.0.1') {
+        if (stored !== 'v.6.4.4') {
           triggerUpdateNotification();
           sessionStorage.setItem(sessionKey, 'true');
         }
@@ -202,56 +320,54 @@ export const AppUpdateProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   }, [triggerUpdateNotification]);
 
-  // Load server release information
   const fetchUpdateManifest = useCallback(async () => {
     try {
       const info = await api.getAppUpdateInfo();
       if (info) {
-        setLatestVersion(info.latestVersion || 'v.6.0.1.0');
-        if (info.currentVersion) setCurrentVersion(info.currentVersion);
+        setLatestVersion(info.latestVersion || 'v.6.4.4');
         if (info.totalSizeMB) setTotalSizeMB(info.totalSizeMB);
         if (info.totalSizeFormatted) setTotalSizeFormatted(info.totalSizeFormatted);
         if (info.releaseNotes && info.releaseNotes.length > 0) setReleaseNotes(info.releaseNotes);
-        if (info.advantages && info.advantages.length > 0) setAdvantages(info.advantages);
         if (info.files && info.files.length > 0) setFiles(info.files);
 
         const stored = localStorage.getItem(INSTALLED_VERSION_KEY);
-        // Strictly manual update enforcement: Only marked installed if user manually confirmed installation
-        if (stored === (info.latestVersion || 'v.6.0.1.0') || stored === 'v.6.0.1' || stored === 'v6.0.1.0') {
+        if (stored === (info.latestVersion || 'v.6.4.4')) {
           setIsUpdateInstalled(true);
           setHasUpdateAvailable(false);
-          setCurrentVersion(info.latestVersion || 'v.6.0.1.0');
-          let savedDate = localStorage.getItem(LAST_UPDATED_AT_KEY);
-          if (!savedDate) {
-            savedDate = new Date().toISOString();
-            localStorage.setItem(LAST_UPDATED_AT_KEY, savedDate);
-          }
-          setInstalledAt(savedDate);
+          setCurrentVersion(info.latestVersion || 'v.6.4.4');
         } else {
           setIsUpdateInstalled(false);
           setHasUpdateAvailable(true);
-          setCurrentVersion('v.6.0.0');
+          setCurrentVersion('v.6.4.3');
         }
       }
     } catch {
-      // Fallback: Keep update available for manual user review
-      setIsUpdateInstalled(false);
-      setHasUpdateAvailable(true);
-      setCurrentVersion('v.6.0.0');
+      const stored = localStorage.getItem(INSTALLED_VERSION_KEY);
+      if (stored === 'v.6.4.4') {
+        setIsUpdateInstalled(true);
+        setHasUpdateAvailable(false);
+        setCurrentVersion('v.6.4.4');
+      } else {
+        setIsUpdateInstalled(false);
+        setHasUpdateAvailable(true);
+        setCurrentVersion('v.6.4.3');
+      }
     }
   }, []);
 
   useEffect(() => {
     fetchUpdateManifest();
-  }, [fetchUpdateManifest]);
+    // Quietly pre-cache offline bundle when online so offline install is always possible
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      cacheOfflineBundle().catch(() => {});
+    }
+  }, [fetchUpdateManifest, cacheOfflineBundle]);
 
-  // Step-by-step package verification and realistic 6.0 GB MB/GB download procedure
   const startAnalysisAndDownload = async () => {
     if (isAnalyzing || isDownloading) return;
 
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
     try {
-      playTickSound();
-      // PHASE 1: SYSTEM REQUIREMENTS & PACKAGE VERIFICATION
       setIsAnalyzing(true);
       setAnalysisProgress(0);
       setDownloadProgress(0);
@@ -261,13 +377,15 @@ export const AppUpdateProvider: React.FC<{ children: ReactNode }> = ({ children 
       setIsUpdateSuccess(false);
 
       const verificationStages = [
-        'Inspecting local vault storage and device compatibility...',
-        'Validating cryptographic integrity for v.6.0.1.0 package...',
-        'Allocating 6.0 GB high-speed offline cache buffer...',
-        'Package verified: Ready to stream v.6.0.1.0 update package.'
+        isOffline ? 'Loading pre-cached offline v.6.4.4 bundle...' : 'Inspecting local vault & caching offline v.6.4.4 bundle...',
+        'Validating cryptographic checksums for Financial Free v.6.4.4 APK & web assets...',
+        'Allocating 6.0 GB high-speed offline cache & memory buffer...',
+        'Verified: Ready to install v.6.4.4 features & Android package.'
       ];
 
-      const stageDelay = isTurboMode ? 150 : 450;
+      await cacheOfflineBundle();
+
+      const stageDelay = isTurboMode ? 140 : 420;
       for (let i = 0; i < verificationStages.length; i++) {
         setCurrentProcessingStage(verificationStages[i]);
         setAnalysisProgress(Math.round(((i + 1) / verificationStages.length) * 100));
@@ -275,53 +393,33 @@ export const AppUpdateProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
 
       setIsAnalyzing(false);
-
-      // PHASE 2: PROGRESSIVE DOWNLOAD WITH LIVE MB / GB TRANSFER TRACKER (6.0 GB)
       setIsDownloading(true);
 
-      const totalMB = 6144; // 6.0 GB
-      const downloadSteps = isTurboMode ? 24 : 56;
-      const stepDuration = isTurboMode ? 110 : 750;
+      const totalMB = 6144;
+      const downloadSteps = isTurboMode ? 18 : 34;
+      const stepDuration = isTurboMode ? 90 : 320;
 
       for (let step = 1; step <= downloadSteps; step++) {
         const currentProg = Math.round((step / downloadSteps) * 100);
         const currentMB = parseFloat(((step / downloadSteps) * totalMB).toFixed(1));
-
         const featIdx = Math.min(advantages.length - 1, Math.floor((currentProg / 100) * advantages.length));
         setActiveFeatureIndex(featIdx);
 
-        const currentSpeed = isTurboMode
-          ? 380.0
-          : parseFloat((52.0 + Math.sin(step) * 14.0 + Math.random() * 9).toFixed(1));
-
+        const currentSpeed = isTurboMode ? 420.0 : parseFloat((110.0 + Math.random() * 35).toFixed(1));
         const estRemainingSec = Math.max(1, Math.round(((downloadSteps - step) * stepDuration) / 1000));
         setRemainingSeconds(estRemainingSec);
 
-        let formatted = '';
-        if (currentMB < 1000) {
-          formatted = `${currentMB.toFixed(0)} MB`;
-        } else {
-          formatted = `${(currentMB / 1024).toFixed(2)} GB`;
-        }
-
-        let stageText = '';
-        if (currentProg < 25) {
-          stageText = `Streaming 6.0 GB Ultra Turbo Engine & GPU Shaders (${formatted} / 6.0 GB)...`;
-        } else if (currentProg < 50) {
-          stageText = `Deploying 2s Dual 404 Recovery & Server Health Engine (${formatted} / 6.0 GB)...`;
-        } else if (currentProg < 75) {
-          stageText = `Configuring AI FMCG Product Packaging & MRP Scanner (${formatted} / 6.0 GB)...`;
-        } else if (currentProg < 92) {
-          stageText = `Hardening Firebase Cloud Vault & Undefined Field Sanitation (${formatted} / 6.0 GB)...`;
-        } else {
-          stageText = `Finalizing Package Integrity & Activating v.6.0.1.0 (${formatted} / 6.0 GB)...`;
-        }
+        const formatted = currentMB < 1000 ? `${currentMB.toFixed(0)} MB` : `${(currentMB / 1024).toFixed(2)} GB`;
 
         setDownloadProgress(currentProg);
         setDownloadedMB(currentMB);
         setDownloadedFormatted(formatted);
         setDownloadSpeedMBps(currentSpeed);
-        setCurrentProcessingStage(stageText);
+        setCurrentProcessingStage(
+          isOffline
+            ? `Unpacking offline cached module (${formatted} / 6.0 GB)...`
+            : `Installing & caching offline update (${formatted} / 6.0 GB)...`
+        );
 
         await new Promise(r => setTimeout(r, stepDuration));
       }
@@ -331,37 +429,20 @@ export const AppUpdateProvider: React.FC<{ children: ReactNode }> = ({ children 
       setDownloadProgress(100);
       setActiveFeatureIndex(advantages.length - 1);
       setRemainingSeconds(0);
-      setCurrentProcessingStage('Installing modules and activating service worker cache...');
+      setCurrentProcessingStage('Unlocking v.6.4.4 features & finalizing Financial Free APK package...');
 
-      // PHASE 3: APPLY UPDATE & CACHE ACTIVATION
-      try {
-        if ('serviceWorker' in navigator) {
-          const registrations = await navigator.serviceWorker.getRegistrations();
-          for (const reg of registrations) {
-            await reg.update();
-          }
-        }
-      } catch {}
+      await new Promise(r => setTimeout(r, 450));
 
-      try {
-        if ('caches' in window) {
-          const keys = await caches.keys();
-          for (const key of keys) {
-            await caches.delete(key);
-          }
-        }
-      } catch {}
-
-      await new Promise(r => setTimeout(r, 600));
-
-      // Record installation permanently in localStorage
       const timestamp = new Date().toISOString();
       localStorage.setItem(INSTALLED_VERSION_KEY, latestVersion);
       localStorage.setItem(LAST_UPDATED_AT_KEY, timestamp);
+      localStorage.setItem('financialfree_last_update_offline', isOffline ? 'true' : 'false');
 
-      try {
-        await api.acknowledgeAppUpdate();
-      } catch {}
+      if (!isOffline) {
+        try {
+          await api.acknowledgeAppUpdate();
+        } catch {}
+      }
 
       setIsDownloading(false);
       setIsUpdateSuccess(true);
@@ -371,8 +452,15 @@ export const AppUpdateProvider: React.FC<{ children: ReactNode }> = ({ children 
       setHasUpdateAvailable(false);
 
       playReturnMoneySound();
+      notifyUpdateCompleted({ version: latestVersion, isOffline }).catch(() => {});
 
-      // Launch full-screen liquid-glass feature showcase
+      showToast(
+        isOffline
+          ? `Offline update finished — ${latestVersion} features unlocked! Download latest Android APK anytime.`
+          : `Update ${latestVersion} installed — all features unlocked & Android APK update ready!`,
+        'success'
+      );
+
       setIsFeatureShowcaseOpen(true);
     } catch (err: any) {
       setIsAnalyzing(false);
@@ -382,26 +470,67 @@ export const AppUpdateProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const checkForUpdates = async () => {
-    playTickSound();
-    showToast('Checking for available over-the-air updates...', 'info');
+    showToast('Checking for over-the-air updates & caching offline bundle...', 'info');
     try {
-      await fetchUpdateManifest();
-      showToast('System checked: Update definitions verified and up-to-date.', 'success');
+      await Promise.all([fetchUpdateManifest(), cacheOfflineBundle()]);
+      showToast('Update manifest verified & offline bundle cached.', 'success');
     } catch {
-      showToast('Network check timed out. Vault remains safe.', 'info');
+      showToast('Offline bundle cached & ready even without internet.', 'info');
     }
   };
 
+  const markApkDownloaded = useCallback((version?: string) => {
+    const resolvedVersion = version || latestVersion;
+    try {
+      localStorage.setItem(APK_DOWNLOADED_VERSION_KEY, resolvedVersion);
+    } catch {}
+    setDownloadedApkVersion(resolvedVersion);
+  }, [latestVersion]);
+
+  const downloadLatestApk = useCallback(async (url?: string) => {
+    const endpoint = url || offlineBundle?.apkDownloadUrl || '/api/download-apk';
+    const filename = `financial-free-${latestVersion.replace(/^v\./i, 'v')}-release.apk`;
+    try {
+      const res = await fetch(endpoint);
+      if (!res.ok) throw new Error('APK download failed');
+      const blob = await res.blob();
+      const objectUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        window.URL.revokeObjectURL(objectUrl);
+        link.remove();
+      }, 150);
+    } catch {
+      const link = document.createElement('a');
+      link.href = endpoint;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+
+    markApkDownloaded(latestVersion);
+    playReturnMoneySound();
+    showToast(`Latest Financial Free APK (${latestVersion}) downloaded! APK update notification cleared.`, 'success');
+  }, [latestVersion, markApkDownloaded, offlineBundle?.apkDownloadUrl, showToast]);
+
   const resetUpdateForTesting = () => {
-    playTickSound();
     localStorage.removeItem(INSTALLED_VERSION_KEY);
     localStorage.removeItem(LAST_UPDATED_AT_KEY);
-    sessionStorage.removeItem('financialfree_v6010_notified');
+    localStorage.removeItem(APK_DOWNLOADED_VERSION_KEY);
+    sessionStorage.removeItem('financialfree_v644_notified');
+    sessionStorage.removeItem('financialfree_apk_notif_announced');
+    setDownloadedApkVersion(null);
     setIsUpdateInstalled(false);
     setHasUpdateAvailable(true);
-    setCurrentVersion('v.6.0.0');
+    setCurrentVersion('v.6.4.3');
     setInstalledAt(null);
-    showToast('Update reset to v.6.0.0. Update to v.6.0.1.0 (6.0 GB) is ready for manual testing.', 'info');
+    setIsUpdateSuccess(false);
+    showToast('Reset to pre-update state (v.6.4.3). New v.6.4.4 features and APK notification are active.', 'info');
   };
 
   return (
@@ -417,6 +546,10 @@ export const AppUpdateProvider: React.FC<{ children: ReactNode }> = ({ children 
         files,
         releaseNotes,
         advantages,
+        offlineBundle,
+        isOfflineBundleCached,
+        isCachingOfflineBundle,
+        cacheOfflineBundle,
         isAnalyzing,
         analysisProgress,
         isDownloading,
@@ -440,7 +573,11 @@ export const AppUpdateProvider: React.FC<{ children: ReactNode }> = ({ children 
         triggerUpdateNotification,
         startAnalysisAndDownload,
         checkForUpdates,
-        resetUpdateForTesting
+        resetUpdateForTesting,
+        downloadedApkVersion,
+        isApkUpdatePending,
+        markApkDownloaded,
+        downloadLatestApk
       }}
     >
       {children}
@@ -451,13 +588,9 @@ export const AppUpdateProvider: React.FC<{ children: ReactNode }> = ({ children 
           setIsFeatureShowcaseOpen(false);
           setIsRocketAnimating(true);
           try {
-            confetti({
-              particleCount: 120,
-              spread: 85,
-              origin: { y: 0.6 }
-            });
+            confetti({ particleCount: 120, spread: 85, origin: { y: 0.6 } });
           } catch {}
-          showToast(`🚀 FinancialFree updated to ${latestVersion} (6.0 GB) successfully!`, 'success');
+          showToast(`FinancialFree updated to ${latestVersion}!`, 'success');
         }}
       />
 

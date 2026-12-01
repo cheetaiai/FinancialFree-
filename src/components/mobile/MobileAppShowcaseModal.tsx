@@ -15,6 +15,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { usePWAInstall } from '../../lib/usePWAInstall';
+import { useAppUpdate } from '../../context/AppUpdateContext';
 
 interface MobileAppShowcaseModalProps {
   isOpen: boolean;
@@ -30,6 +31,7 @@ export const MobileAppShowcaseModal: React.FC<MobileAppShowcaseModalProps> = ({
   onSelectDeviceMode
 }) => {
   const { isInstallable, isInstalled, isIOS, isAndroid, install } = usePWAInstall();
+  const { markApkDownloaded, latestVersion } = useAppUpdate();
   const [activePlatformTab, setActivePlatformTab] = useState<'android' | 'ios' | 'tablet'>(
     isIOS ? 'ios' : isAndroid ? 'android' : 'android'
   );
@@ -43,28 +45,31 @@ export const MobileAppShowcaseModal: React.FC<MobileAppShowcaseModalProps> = ({
     setIsInstalling(false);
   };
 
-  const handleDownloadProjectZip = async () => {
+  const triggerDirectDownload = async (endpoint: string, filename: string) => {
     try {
-      const res = await fetch('/api/download-android-project');
-      if (!res.ok) throw new Error('Zip download failed');
+      const res = await fetch(endpoint);
+      if (!res.ok) throw new Error('Download failed');
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', 'financialfree-android-project.zip');
+      link.setAttribute('download', filename);
       document.body.appendChild(link);
       link.click();
       setTimeout(() => {
         window.URL.revokeObjectURL(url);
         link.remove();
-      }, 100);
-    } catch (err) {
+      }, 150);
+    } catch {
       const link = document.createElement('a');
-      link.href = '/api/download-android-project';
-      link.setAttribute('download', 'financialfree-android-project.zip');
+      link.href = endpoint;
+      link.setAttribute('download', filename);
       document.body.appendChild(link);
       link.click();
       link.remove();
+    }
+    if (endpoint.includes('/api/download-apk')) {
+      markApkDownloaded(latestVersion);
     }
   };
 
@@ -226,32 +231,51 @@ export const MobileAppShowcaseModal: React.FC<MobileAppShowcaseModalProps> = ({
                   </div>
                 </div>
 
-                {/* Android Studio Source Project Card */}
-                <div className="p-3 rounded-2xl bg-blue-500/10 border border-blue-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                {/* Android Signed APK, AAB & Studio Source Downloads */}
+                <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 space-y-3">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-sm shadow-sm flex-shrink-0">
-                      ZIP
+                    <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shadow-sm flex-shrink-0">
+                      APK
                     </div>
                     <div>
-                      <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                        <span>Android Studio Project Package</span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-700 dark:text-blue-300 font-mono font-bold">Source</span>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                        <span>Android App Binaries (APK &amp; AAB)</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-mono font-bold">v6.4.4</span>
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Full native Kotlin / Gradle Android Studio source code ready to build
+                        Signed release APK for Android phones, AAB bundle for Google Play, plus full Gradle source project.
                       </p>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleDownloadProjectZip}
-                    title="Download Android Studio Project Source (.zip)"
-                    className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
-                  >
-                    <Download size={14} />
-                    <span>Download Source (.zip)</span>
-                  </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => triggerDirectDownload('/api/download-apk', 'financial-free-v6.4.4-release.apk')}
+                      className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95"
+                    >
+                      <Download size={14} />
+                      <span>Download APK</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => triggerDirectDownload('/api/download-aab', 'financial-free-v6.4.4-release.aab')}
+                      className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95"
+                    >
+                      <ShieldCheck size={14} />
+                      <span>Download AAB</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => triggerDirectDownload('/api/download-android-project', 'financialfree-android-project.zip')}
+                      className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-md flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95"
+                    >
+                      <Download size={14} />
+                      <span>Source (.zip)</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

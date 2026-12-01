@@ -37,17 +37,42 @@ import { DeviceFrameSimulator, DeviceMode } from './components/mobile/DeviceFram
 import { OfflineIndicator } from './components/mobile/OfflineIndicator';
 import { Offline404Page } from './components/network/Offline404Page';
 import { ConfirmDialog } from './components/ui/ConfirmDialog';
+import { AppSplashScreen } from './components/common/AppSplashScreen';
+import { NotificationCenterDrawer, useAdminNotificationsSync } from './components/notifications/NotificationCenterDrawer';
+import { MobileAppShowcaseModal } from './components/mobile/MobileAppShowcaseModal';
+import { QrScannerModal } from './components/qr/QrScannerModal';
 import { Person, Transaction, TransactionType } from './types';
 import { motion, AnimatePresence } from 'motion/react';
-import { Loader2, Sparkles, Bot } from 'lucide-react';
+import { Loader2, Sparkles } from 'lucide-react';
 
 const MainApp: React.FC = () => {
-  const { isAuthenticated, isLoading, logout } = useAuth();
+  const { isAuthenticated, isLoading, logout, verifyEmailByLink } = useAuth();
   const { isLocked } = useBiometricAuth();
   const { runIntegrityCheck } = useSync();
   const [currentTab, setCurrentTab] = useState<TabType>('dashboard');
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [deviceMode, setDeviceMode] = useState<DeviceMode>('responsive');
+  const [initialResetParams, setInitialResetParams] = useState<{ email: string; resetToken: string } | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const resetToken = params.get('resetToken');
+      const email = params.get('email') || '';
+      if (resetToken) {
+        return { email, resetToken };
+      }
+    } catch {}
+    return null;
+  });
+
+  const {
+    notifications: adminNotifs,
+    unreadCount: unreadAdminNotifCount,
+    isLoading: isLoadingAdminNotifs,
+    refresh: refreshAdminNotifs,
+    markAsRead: markAdminNotifRead
+  } = useAdminNotificationsSync();
+  const [isNotifDrawerOpen, setIsNotifDrawerOpen] = useState(false);
+  const [isAndroidShowcaseOpen, setIsAndroidShowcaseOpen] = useState(false);
 
   // Public Share Statement ID detection (e.g. /share/0855hn57jh or ?share=0855hn57jh or #/share/0855hn57jh)
   const [publicShareId, setPublicShareId] = useState<string | null>(() => {
@@ -151,11 +176,13 @@ const MainApp: React.FC = () => {
 
   const [isPersonModalOpen, setIsPersonModalOpen] = useState(false);
   const [editPerson, setEditPerson] = useState<Person | null>(null);
+  const [scannedPersonDraft, setScannedPersonDraft] = useState<{ name: string; phone?: string } | null>(null);
 
   const [isReminderModalOpen, setIsReminderModalOpen] = useState(false);
   const [reminderPersonId, setReminderPersonId] = useState<string | undefined>(undefined);
 
   const [isAiDrawerOpen, setIsAiDrawerOpen] = useState(false);
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
 
   // Refresh trigger for components
   const [refreshKey, setRefreshKey] = useState(0);
@@ -180,6 +207,26 @@ const MainApp: React.FC = () => {
     window.addEventListener('financialfree_data_reconciled', handleReconciled);
     return () => window.removeEventListener('financialfree_data_reconciled', handleReconciled);
   }, []);
+
+  // Email Verification & Password Reset Link Listener (?verifyEmailToken=... / ?resetToken=...)
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const verifyToken = params.get('verifyEmailToken');
+      const resetToken = params.get('resetToken');
+      const linkEmail = params.get('email') || undefined;
+
+      if (verifyToken) {
+        verifyEmailByLink(verifyToken, linkEmail);
+        window.history.replaceState({}, document.title, window.location.pathname);
+      } else if (resetToken) {
+        setInitialResetParams({ email: linkEmail || '', resetToken });
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+    } catch (e) {
+      console.warn('Failed to parse auth link params:', e);
+    }
+  }, [verifyEmailByLink]);
 
   // Deep-Link Return Request Listener (?action=return&personId=...&amount=...)
   useEffect(() => {
@@ -244,7 +291,11 @@ const MainApp: React.FC = () => {
   if (!isAuthenticated) {
     return (
       <>
-        <LoginPage onOpenWalkthrough={() => setIsWalkthroughOpen(true)} />
+        <LoginPage
+          onOpenWalkthrough={() => setIsWalkthroughOpen(true)}
+          initialResetParams={initialResetParams}
+          onClearInitialResetParams={() => setInitialResetParams(null)}
+        />
         <AppWalkthroughModal
           isOpen={isWalkthroughOpen}
           onClose={() => {
@@ -309,6 +360,9 @@ const MainApp: React.FC = () => {
           currentTab={currentTab}
           onOpenWalkthrough={() => setIsWalkthroughOpen(true)}
           onLogoutRequest={() => setIsLoggingOut(true)}
+          onOpenNotifications={() => setIsNotifDrawerOpen(true)}
+          unreadAdminNotifCount={unreadAdminNotifCount}
+          onOpenAndroidInstall={() => setIsAndroidShowcaseOpen(true)}
           currentDeviceMode={deviceMode}
           onSelectDeviceMode={setDeviceMode}
         />
@@ -333,10 +387,10 @@ const MainApp: React.FC = () => {
           <AnimatePresence mode="wait">
             <motion.div
               key={currentTab + (selectedPersonId || '') + refreshKey}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
+              initial={{ opacity: 0, y: 12, scale: 0.992 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.992 }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
             >
               {currentTab === 'dashboard' && (
                 <DashboardPage
@@ -360,6 +414,7 @@ const MainApp: React.FC = () => {
                   onOpenAddPersonModal={handleOpenAddPerson}
                   onOpenReminderModal={handleOpenReminder}
                   onOpenAiDrawer={() => setIsAiDrawerOpen(true)}
+                  onOpenScanQrModal={() => setIsQrScannerOpen(true)}
                 />
               )}
 
@@ -401,10 +456,10 @@ const MainApp: React.FC = () => {
           whileHover={{ scale: 1.06, y: -2 }}
           whileTap={{ scale: 0.95 }}
           onClick={() => setIsAiDrawerOpen(true)}
-          className="fixed bottom-20 sm:bottom-24 right-3 sm:right-6 z-40 flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-teal-500 text-white font-semibold text-xs shadow-xl shadow-blue-500/25 cursor-pointer border border-white/20 backdrop-blur-md"
+          className="fixed bottom-[88px] md:bottom-24 right-3 sm:right-6 z-40 flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-teal-500 text-white font-semibold text-xs shadow-xl shadow-blue-500/25 cursor-pointer border border-white/20 backdrop-blur-md"
           title="Open FinancialFree AI Agent"
         >
-          <Sparkles size={15} className="animate-spin-slow shrink-0" />
+          <Sparkles size={14} className="animate-spin-slow shrink-0" />
           <span className="font-bold text-[11px] sm:text-xs">AI</span>
           <span className="hidden sm:inline font-semibold">Copilot</span>
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
@@ -420,7 +475,9 @@ const MainApp: React.FC = () => {
           onOpenGiveModal={() => handleOpenGiveModal()}
           onOpenReturnModal={() => handleOpenReturnModal()}
           onOpenAddPersonModal={() => handleOpenAddPerson()}
+          onOpenScanQrModal={() => setIsQrScannerOpen(true)}
           onOpenAiDrawer={() => setIsAiDrawerOpen(true)}
+          onOpenAndroidInstall={() => setIsAndroidShowcaseOpen(true)}
           onLogoutRequest={() => setIsLogoutConfirmOpen(true)}
         />
 
@@ -447,9 +504,15 @@ const MainApp: React.FC = () => {
           onClose={() => {
             setIsPersonModalOpen(false);
             setEditPerson(null);
+            setScannedPersonDraft(null);
           }}
-          onSuccess={() => setRefreshKey(k => k + 1)}
+          onSuccess={() => {
+            setScannedPersonDraft(null);
+            setRefreshKey(k => k + 1);
+          }}
           editPerson={editPerson}
+          initialFullName={scannedPersonDraft?.name}
+          initialPhone={scannedPersonDraft?.phone}
         />
 
         {/* Global Reminder Modal */}
@@ -492,8 +555,8 @@ const MainApp: React.FC = () => {
             setIsLogoutConfirmOpen(false);
             setIsLoggingOut(true);
           }}
-          title="Sign Out of FinancialFree?"
-          message="FinancialFree v6.0.1 (6.0 GB Engine) — Are you sure you want to sign out? Your records and settings are safely synced in your secure Cloud vault."
+          title="Sign Out of Financial Free?"
+          message="Financial Free v6.4.4 (6.0 GB Engine) — Are you sure you want to sign out? Your records and settings are safely synced in your secure Cloud vault."
           confirmText="Yes, Sign Out"
           isDestructive={true}
         />
@@ -513,6 +576,42 @@ const MainApp: React.FC = () => {
         {/* Over-the-Air Software Update & MB Analysis Modal */}
         <AppUpdateModal />
 
+        {/* Notification Center Drawer (Admin Alerts + APK Update Alerts) */}
+        <NotificationCenterDrawer
+          isOpen={isNotifDrawerOpen}
+          onClose={() => setIsNotifDrawerOpen(false)}
+          notifications={adminNotifs}
+          isLoading={isLoadingAdminNotifs}
+          onRefresh={refreshAdminNotifs}
+          onMarkAsRead={markAdminNotifRead}
+          onNavigateToReminders={() => {
+            setIsNotifDrawerOpen(false);
+            setCurrentTab('reminders');
+          }}
+        />
+
+        {/* Android & Mobile App Install Showcase Modal */}
+        <MobileAppShowcaseModal
+          isOpen={isAndroidShowcaseOpen}
+          onClose={() => setIsAndroidShowcaseOpen(false)}
+          currentDeviceMode={deviceMode}
+          onSelectDeviceMode={setDeviceMode}
+        />
+
+        {/* Global QR Code Scanner Modal */}
+        <QrScannerModal
+          isOpen={isQrScannerOpen}
+          onClose={() => setIsQrScannerOpen(false)}
+          onScannedReturnLink={(personId, amount, notes) => {
+            handleOpenReturnModal(personId || undefined, amount, notes);
+          }}
+          onScannedContact={(name, phone) => {
+            setEditPerson(null);
+            setScannedPersonDraft({ name, phone });
+            setIsPersonModalOpen(true);
+          }}
+        />
+
         {/* Biometric (WebAuthn) & Quick PIN Vault Lock Screen */}
         <AnimatePresence>
           {isLocked && <BiometricLockScreen />}
@@ -523,6 +622,8 @@ const MainApp: React.FC = () => {
 };
 
 export function App() {
+  const [showSplash, setShowSplash] = useState(true);
+
   return (
     <PerformanceProvider>
       <ThemeProvider>
@@ -533,6 +634,11 @@ export function App() {
                 <BudgetProvider>
                   <AppUpdateProvider>
                     <BiometricAuthProvider>
+                      <AnimatePresence>
+                        {showSplash && (
+                          <AppSplashScreen onComplete={() => setShowSplash(false)} />
+                        )}
+                      </AnimatePresence>
                       <MainApp />
                     </BiometricAuthProvider>
                   </AppUpdateProvider>

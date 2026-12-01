@@ -20,10 +20,13 @@ import {
   Volume2,
   Database,
   Lock,
-  Cpu
+  Cpu,
+  Smartphone,
+  WifiOff
 } from 'lucide-react';
 import { useAppUpdate } from '../../context/AppUpdateContext';
-import { playTickSound, playGivenMoneySound, playReturnMoneySound } from '../../lib/soundEffects';
+import { playGivenMoneySound, playReturnMoneySound } from '../../lib/soundEffects';
+import { UpdateBundleSkeleton } from '../ui/LiquidSkeleton';
 
 export const AppUpdateModal: React.FC = () => {
   const {
@@ -48,7 +51,10 @@ export const AppUpdateModal: React.FC = () => {
     isUpdateSuccess,
     isModalOpen,
     closeUpdateModal,
-    startAnalysisAndDownload
+    startAnalysisAndDownload,
+    offlineBundle,
+    isOfflineBundleCached,
+    markApkDownloaded
   } = useAppUpdate();
 
   const [activeTab, setActiveTab] = useState<'advantages' | 'notes' | 'system'>('advantages');
@@ -56,7 +62,6 @@ export const AppUpdateModal: React.FC = () => {
   if (!isModalOpen) return null;
 
   const handleTabChange = (tab: 'advantages' | 'notes' | 'system') => {
-    playTickSound();
     setActiveTab(tab);
   };
 
@@ -299,6 +304,9 @@ export const AppUpdateModal: React.FC = () => {
                   <span className="w-2 h-2 rounded-full bg-blue-500 animate-ping shrink-0" />
                   <span>{currentProcessingStage || `Streaming high-speed ${totalSizeFormatted} update package...`}</span>
                 </div>
+
+                {/* Live Skeleton Loader while analyzing / unpacking */}
+                <UpdateBundleSkeleton />
               </motion.div>
             )}
 
@@ -329,7 +337,7 @@ export const AppUpdateModal: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Advantages Cards List */}
+                {/* Advantages Cards List — Pre-update Locked vs Post-update Unlocked */}
                 <div className="max-h-64 overflow-y-auto space-y-2.5 pr-1 divide-y divide-slate-100 dark:divide-white/5">
                   {advantages.map((adv, idx) => (
                     <div
@@ -350,8 +358,17 @@ export const AppUpdateModal: React.FC = () => {
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between gap-2">
                           <span>{adv.title}</span>
+                          {isUpdateInstalled ? (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 shrink-0">
+                              ✓ Unlocked
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 shrink-0 flex items-center gap-1">
+                              <Lock size={9} /> Unlocks on Update
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
                           {adv.desc}
@@ -442,15 +459,29 @@ export const AppUpdateModal: React.FC = () => {
             {/* BOTTOM ACTIONS */}
             <div className="border-t border-slate-200/60 dark:border-white/10 pt-4 flex items-center justify-between gap-3 flex-wrap">
               <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                <Info size={14} className="text-blue-500" />
+                {isOfflineBundleCached ? <WifiOff size={14} className="text-emerald-500" /> : <Info size={14} className="text-blue-500" />}
                 <span>
                   {isUpdateInstalled
                     ? `Permanent update active • ${formattedUpdateDate}`
+                    : isOfflineBundleCached
+                    ? `${totalSizeFormatted} • Cached Offline Bundle Ready`
                     : `${totalSizeFormatted} download • Offline Cache`}
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                {(isUpdateSuccess || isUpdateInstalled) && (
+                  <a
+                    href={offlineBundle?.apkDownloadUrl || '/api/download-apk'}
+                    download="financial-free-v6.4.4-release.apk"
+                    onClick={() => markApkDownloaded(latestVersion)}
+                    className="px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black shadow-md flex items-center gap-1.5 transition-all"
+                  >
+                    <Smartphone size={14} />
+                    <span>Download Signed APK</span>
+                  </a>
+                )}
+
                 {isUpdateSuccess || isUpdateInstalled ? (
                   <button
                     onClick={closeUpdateModal}
@@ -468,10 +499,10 @@ export const AppUpdateModal: React.FC = () => {
                     <Download size={15} />
                     <span>
                       {isDownloading
-                        ? `Streaming (${downloadProgress}%)...`
+                        ? `Installing (${downloadProgress}%)...`
                         : isAnalyzing
                         ? 'Verifying Package...'
-                        : `Download & Apply Update (${totalSizeFormatted})`}
+                        : `Download Offline Update (${totalSizeFormatted})`}
                     </span>
                   </button>
                 )}

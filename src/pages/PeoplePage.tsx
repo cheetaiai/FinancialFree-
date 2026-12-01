@@ -40,6 +40,7 @@ import { formatINR, formatIndianDate, getStatusBadgeConfig } from '../lib/format
 import { exportPeopleDirectoryPdf, exportPersonStatementPdf } from '../lib/pdfExport';
 import FinancialFreeDirectory from '../components/FinancialFreeDirectory';
 import { PersonQrCodeModal } from '../components/people/PersonQrCodeModal';
+import { ListRowSkeleton } from '../components/ui/LiquidSkeleton';
 
 interface PeoplePageProps {
   selectedPersonId?: string | null;
@@ -552,7 +553,7 @@ export const PeoplePage: React.FC<PeoplePageProps> = ({
 
   // Primary Directory View
   return (
-    <div className="space-y-6 pb-24">
+    <div className="space-y-4 sm:space-y-5 pb-28 md:pb-24">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -630,12 +631,15 @@ export const PeoplePage: React.FC<PeoplePageProps> = ({
         </div>
       </div>
 
-      {viewMode === 'directory' ? (
+      {isLoading && people.length === 0 ? (
+        <ListRowSkeleton count={4} />
+      ) : viewMode === 'directory' ? (
         <FinancialFreeDirectory
           people={people}
           onSelectPerson={(id) => setActivePersonId(id)}
           onRefreshParent={fetchPeople}
           onOpenAddPersonModal={onOpenAddPersonModal}
+          embedded={true}
         />
       ) : (
         <>

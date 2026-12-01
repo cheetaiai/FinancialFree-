@@ -41,6 +41,24 @@ service cloud.firestore {
       allow write: if true;
     }
 
+    // Shopping & AI Verified Product Scans
+    match /shopping/{spendId} {
+      allow read: if true;
+      allow write: if true;
+    }
+
+    // Admin Broadcast Notifications & User Alerts
+    match /app_notifications/{notifId} {
+      allow read: if true;
+      allow write: if true;
+    }
+
+    // App Metadata & Connection Diagnostics
+    match /app_metadata/{metaId} {
+      allow read: if true;
+      allow write: if true;
+    }
+
     // Catch-all fallback to prevent silent write failures
     match /{document=**} {
       allow read, write: if true;

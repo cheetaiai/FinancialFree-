@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CheckCircle2, AlertCircle, Info, AlertTriangle, X, Sparkles, ArrowRight } from 'lucide-react';
-import { playTickSound } from '../lib/soundEffects';
 
 export type ToastType = 'success' | 'error' | 'info' | 'warning';
 
@@ -43,11 +42,6 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const showToast = useCallback((message: string, type: ToastType = 'success', options?: ToastOptions) => {
     const id = Math.random().toString(36).substring(2, 9);
     const durationMs = options?.durationMs || (options?.action ? 6500 : 4500);
-
-    // Play subtle audio cue for notification arrival
-    try {
-      playTickSound();
-    } catch {}
 
     const newToast: Toast = {
       id,
@@ -155,9 +149,6 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                         <button
                           type="button"
                           onClick={() => {
-                            try {
-                              playTickSound();
-                            } catch {}
                             toast.action?.onClick();
                             dismissToast(toast.id);
                           }}

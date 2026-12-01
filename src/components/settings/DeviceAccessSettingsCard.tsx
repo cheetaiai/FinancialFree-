@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Camera,
   HardDrive,
@@ -6,37 +6,53 @@ import {
   CheckCircle2,
   AlertCircle,
   RefreshCw,
-  Video,
   X,
   ExternalLink,
-  Smartphone,
-  Database
+  Smartphone
 } from 'lucide-react';
 import { LiquidGlassCard } from '../ui/LiquidGlassCard';
 import { LiquidButton } from '../ui/LiquidButton';
 import { useToast } from '../../context/ToastContext';
+import { getAndroidBridge } from '../../lib/notifications';
+
+type CamState = 'granted' | 'prompt' | 'denied' | 'checking' | 'unsupported';
 
 export const DeviceAccessSettingsCard: React.FC = () => {
   const { showToast } = useToast();
 
   // Camera permission state
-  const [cameraStatus, setCameraStatus] = useState<'granted' | 'prompt' | 'denied' | 'checking'>('checking');
+  const [cameraStatus, setCameraStatus] = useState<CamState>('checking');
   const [isTestingCamera, setIsTestingCamera] = useState(false);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const cameraStreamRef = React.useRef<MediaStream | null>(null);
 
   // Storage persistence state
   const [isPersisted, setIsPersisted] = useState<boolean | null>(null);
+  const [nativeStorageGranted, setNativeStorageGranted] = useState<boolean>(false);
   const [storageUsage, setStorageUsage] = useState<{ usedMB: string; quotaMB: string } | null>(null);
   const [isRequestingPersistence, setIsRequestingPersistence] = useState(false);
 
+  const androidBridge = getAndroidBridge();
+
   // Check camera permission
-  const checkCameraPermission = async () => {
+  const checkCameraPermission = useCallback(async () => {
+    const bridge = getAndroidBridge();
+    if (bridge?.isCameraPermissionGranted?.()) {
+      setCameraStatus('granted');
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraStatus(bridge ? 'prompt' : 'unsupported');
+      return;
+    }
+
     try {
       if (navigator.permissions && (navigator.permissions as any).query) {
         const result = await navigator.permissions.query({ name: 'camera' as any });
-        setCameraStatus(result.state as any);
+        setCameraStatus(result.state as CamState);
         result.onchange = () => {
-          setCameraStatus(result.state as any);
+          setCameraStatus(result.state as CamState);
         };
       } else {
         setCameraStatus('prompt');
@@ -44,10 +60,15 @@ export const DeviceAccessSettingsCard: React.FC = () => {
     } catch {
       setCameraStatus('prompt');
     }
-  };
+  }, []);
 
   // Check storage persistence and quota
-  const checkStorage = async () => {
+  const checkStorage = useCallback(async () => {
+    const bridge = getAndroidBridge();
+    if (bridge?.isStoragePermissionGranted) {
+      setNativeStorageGranted(Boolean(bridge.isStoragePermissionGranted()));
+    }
+
     try {
       if (navigator.storage) {
         if (navigator.storage.persisted) {
@@ -64,48 +85,78 @@ export const DeviceAccessSettingsCard: React.FC = () => {
     } catch (e) {
       console.warn('Storage check notice:', e);
     }
-  };
-
-  useEffect(() => {
-    checkCameraPermission();
-    checkStorage();
-
-    return () => {
-      if (cameraStream) {
-        cameraStream.getTracks().forEach(t => t.stop());
-      }
-    };
   }, []);
 
+  useEffect(() => {
+    void checkCameraPermission();
+    void checkStorage();
+
+    const onAndroidUpdated = () => {
+      void checkCameraPermission();
+      void checkStorage();
+    };
+    window.addEventListener('financialfree_android_permissions_updated', onAndroidUpdated);
+
+    return () => {
+      window.removeEventListener('financialfree_android_permissions_updated', onAndroidUpdated);
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach(t => t.stop());
+        cameraStreamRef.current = null;
+      }
+    };
+  }, [checkCameraPermission, checkStorage]);
+
   const handleRequestCamera = async () => {
+    const bridge = getAndroidBridge();
+    if (bridge?.requestAllPermissions && !bridge.isCameraPermissionGranted?.()) {
+      bridge.requestAllPermissions();
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      if (bridge?.isCameraPermissionGranted?.()) {
+        setCameraStatus('granted');
+        showToast('Android native camera permission is enabled!', 'success');
+      } else {
+        setCameraStatus('unsupported');
+        showToast('Camera preview unavailable inside this browser frame. Open full app to scan.', 'info');
+      }
+      return;
+    }
+
     try {
       setIsTestingCamera(true);
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } }
       });
+      cameraStreamRef.current = stream;
       setCameraStream(stream);
       setCameraStatus('granted');
       showToast('Camera access granted! Receipt scanning and camera features active.', 'success');
     } catch (err: any) {
       console.error('Camera access error:', err);
       setCameraStatus('denied');
-      showToast('Camera access was denied or unavailable. Check browser site permissions.', 'error');
+      showToast('Camera access was denied or unavailable. Check browser or Android app settings.', 'error');
     } finally {
       setIsTestingCamera(false);
     }
   };
 
   const handleStopCameraTest = () => {
-    if (cameraStream) {
-      cameraStream.getTracks().forEach(t => t.stop());
-      setCameraStream(null);
-      showToast('Camera test completed', 'info');
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach(t => t.stop());
+      cameraStreamRef.current = null;
     }
+    setCameraStream(null);
+    showToast('Camera test completed', 'info');
   };
 
   const handleRequestStoragePersistence = async () => {
     try {
       setIsRequestingPersistence(true);
+      const bridge = getAndroidBridge();
+      if (bridge?.requestAllPermissions && !bridge.isStoragePermissionGranted?.()) {
+        bridge.requestAllPermissions();
+      }
       if (navigator.storage && navigator.storage.persist) {
         const granted = await navigator.storage.persist();
         setIsPersisted(granted);
@@ -127,13 +178,13 @@ export const DeviceAccessSettingsCard: React.FC = () => {
 
   return (
     <LiquidGlassCard variant="primary" className="p-5 sm:p-6 space-y-5 border border-slate-200/80 dark:border-white/10 shadow-lg">
-      <div className="flex items-center justify-between pb-4 border-b border-black/5 dark:border-white/5">
+      <div className="flex items-center justify-between pb-4 border-b border-black/5 dark:border-white/5 flex-wrap gap-2">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center border border-teal-500/20 flex-shrink-0">
             <Smartphone size={22} />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 Hardware & Vault Storage Access
               </h3>
@@ -146,6 +197,17 @@ export const DeviceAccessSettingsCard: React.FC = () => {
             </p>
           </div>
         </div>
+
+        {androidBridge?.openAppSettings && cameraStatus === 'denied' && (
+          <LiquidButton
+            variant="destructive"
+            size="sm"
+            onClick={() => androidBridge.openAppSettings?.()}
+            icon={<ExternalLink size={13} />}
+          >
+            App Settings
+          </LiquidButton>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -165,6 +227,8 @@ export const DeviceAccessSettingsCard: React.FC = () => {
                     ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
                     : cameraStatus === 'denied'
                     ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
+                    : cameraStatus === 'unsupported'
+                    ? 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border border-slate-500/20'
                     : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
                 }`}
               >
@@ -178,6 +242,8 @@ export const DeviceAccessSettingsCard: React.FC = () => {
                     <AlertCircle size={12} />
                     <span>Blocked</span>
                   </>
+                ) : cameraStatus === 'unsupported' ? (
+                  <span>Unavailable Here</span>
                 ) : (
                   <>
                     <RefreshCw size={12} />
@@ -197,9 +263,12 @@ export const DeviceAccessSettingsCard: React.FC = () => {
                 <video
                   autoPlay
                   playsInline
+                  muted
                   ref={videoEl => {
                     if (videoEl && cameraStream) {
                       videoEl.srcObject = cameraStream;
+                      videoEl.muted = true;
+                      videoEl.play().catch(() => {});
                     }
                   }}
                   className="w-full h-full object-cover"
@@ -256,13 +325,13 @@ export const DeviceAccessSettingsCard: React.FC = () => {
               </div>
               <span
                 className={`text-[11px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 ${
-                  isPersisted
+                  isPersisted || nativeStorageGranted
                     ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
                     : 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20'
                 }`}
               >
                 <ShieldCheck size={12} />
-                <span>{isPersisted ? 'Persistent' : 'Best-Effort'}</span>
+                <span>{nativeStorageGranted ? 'Android Granted' : isPersisted ? 'Persistent' : 'Best-Effort'}</span>
               </span>
             </div>
 
@@ -274,7 +343,7 @@ export const DeviceAccessSettingsCard: React.FC = () => {
               <div className="p-2.5 rounded-xl bg-white/70 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/60 text-xs space-y-1">
                 <div className="flex justify-between font-medium text-slate-500 dark:text-slate-400 text-[11px]">
                   <span>Vault Storage Allocated:</span>
-                  <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{storageUsage.usedMB} MB</span>
+                  <span className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-200">{storageUsage.usedMB} MB</span>
                 </div>
                 <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full overflow-hidden">
                   <div className="bg-purple-500 h-full rounded-full w-[2%]" />

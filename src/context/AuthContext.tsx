@@ -5,7 +5,10 @@ import { useToast } from './ToastContext';
 import {
   auth,
   googleProvider,
+  firebaseConfig,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut as firebaseSignOut,
   onAuthStateChanged,
   sendPasswordResetEmail,
@@ -17,6 +20,7 @@ export interface PasswordResetAnalysisResult {
   success: boolean;
   message: string;
   code?: string;
+  resetLink?: string;
   firebaseEmailSent: boolean;
   firebaseError?: string;
   deliveryMethod: 'firebase_and_code' | 'code_only';
@@ -50,10 +54,10 @@ interface AuthContextType {
   register: (data: { email: string; password: string; name?: string; role?: 'admin' | 'user'; adminKey?: string; autoApprove?: boolean }) => Promise<RegisterResponse>;
   updateProfile: (data: { name?: string; phone?: string; avatar_url?: string }) => Promise<boolean>;
   sendPasswordReset: (email: string) => Promise<PasswordResetAnalysisResult>;
-  sendEmailVerification: () => Promise<{ success: boolean; message: string; code?: string; firebaseSent?: boolean }>;
+  sendEmailVerification: () => Promise<{ success: boolean; message: string; code?: string; verificationLink?: string; firebaseSent?: boolean }>;
   verifyEmail: (code: string) => Promise<boolean>;
+  verifyEmailByLink: (token: string, email?: string) => Promise<boolean>;
   loginWithGoogle: () => Promise<boolean>;
-  loginAsVerifiedAdmin: (email?: string) => Promise<boolean>;
   logout: () => Promise<void>;
   changePassword: (curr: string, next: string) => Promise<boolean>;
 }
@@ -113,6 +117,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const initAuth = async () => {
+      // Complete any pending Google OAuth redirect result (Android/mobile browsers)
+      if (auth) {
+        try {
+          const redirectResult = await getRedirectResult(auth);
+          if (redirectResult?.user && isMounted) {
+            const fbUser = redirectResult.user;
+            const idToken = await fbUser.getIdToken();
+            const res = await api.firebaseLogin({
+              uid: fbUser.uid,
+              email: fbUser.email,
+              displayName: fbUser.displayName,
+              photoURL: fbUser.photoURL,
+              idToken
+            });
+            setStoredToken(res.token);
+            setCachedUser(res.user);
+            setFirebaseUser(fbUser);
+            setUser(res.user);
+            setIsLoading(false);
+            showToast(`Welcome ${fbUser.displayName || fbUser.email}! Signed in via Google.`, 'success');
+            return;
+          }
+        } catch (redirectErr: any) {
+          console.warn('Firebase redirect result check:', redirectErr?.code || redirectErr?.message);
+          if (redirectErr?.code === 'auth/unauthorized-domain') {
+            setUnauthorizedDomainInfo({
+              domain: typeof window !== 'undefined' ? window.location.hostname : 'unknown',
+              projectId: firebaseConfig.projectId,
+              errorMessage: redirectErr?.message || 'This domain is not authorized in Firebase Console.'
+            });
+          }
+        }
+      }
+
       const token = getStoredToken();
       if (!token) {
         setCachedUser(null);
@@ -126,8 +164,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const res = await api.getCurrentUser();
         if (isMounted) {
-          setUser(res.user);
-          setCachedUser(res.user);
+          setUser(prev => {
+            const nextUser =
+              prev && prev.id === res.user.id
+                ? { ...res.user, email_verified: Boolean(prev.email_verified || res.user.email_verified) }
+                : res.user;
+            setCachedUser(nextUser);
+            return nextUser;
+          });
         }
       } catch (err) {
         console.warn('Session expired or invalid:', err);
@@ -278,7 +322,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // 1. Attempt native Firebase sendPasswordResetEmail to dispatch official Google password reset link
     if (auth) {
       try {
-        await sendPasswordResetEmail(auth, cleanEmail);
+        const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+        await sendPasswordResetEmail(auth, cleanEmail, origin ? { url: origin } : undefined);
         firebaseEmailSent = true;
       } catch (fbErr: any) {
         console.warn('Firebase sendPasswordResetEmail notice:', fbErr?.code || fbErr?.message);
@@ -286,13 +331,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    // 2. Simultaneously generate fail-safe verified 6-digit one-time code via backend vault
+    // 2. Simultaneously generate fail-safe verified 6-digit one-time code + direct reset link via backend vault
     try {
       const res = await api.forgotPassword(cleanEmail);
       const deliveryMethod = firebaseEmailSent ? 'firebase_and_code' : 'code_only';
+      const resetLink = res.resetPath && typeof window !== 'undefined'
+        ? `${window.location.origin}${res.resetPath}`
+        : res.resetPath;
 
       if (firebaseEmailSent) {
-        showToast(`Official Firebase reset link dispatched to ${cleanEmail}! 6-digit code also ready.`, 'success');
+        showToast(`Password reset link & 6-digit code dispatched to ${cleanEmail}!`, 'success');
       } else {
         showToast(res.message, 'success');
       }
@@ -301,6 +349,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         success: true,
         message: res.message,
         code: res.code,
+        resetLink,
         firebaseEmailSent,
         firebaseError,
         deliveryMethod,
@@ -323,13 +372,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const sendEmailVerification = async (): Promise<{ success: boolean; message: string; code?: string; firebaseSent?: boolean }> => {
+  const sendEmailVerification = async (): Promise<{ success: boolean; message: string; code?: string; verificationLink?: string; firebaseSent?: boolean }> => {
     let firebaseSent = false;
 
     // Try sending native Firebase verification email if logged in with Firebase
     if (auth && auth.currentUser) {
       try {
-        await firebaseSendEmailVerification(auth.currentUser);
+        const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+        await firebaseSendEmailVerification(auth.currentUser, origin ? { url: origin } : undefined);
         firebaseSent = true;
       } catch (fbErr: any) {
         console.warn('Firebase sendEmailVerification notice:', fbErr);
@@ -338,12 +388,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     try {
       const res = await api.sendVerificationCode();
+      const verificationLink = res.verificationPath && typeof window !== 'undefined'
+        ? `${window.location.origin}${res.verificationPath}`
+        : res.verificationPath;
       if (firebaseSent) {
-        showToast('Verification email and in-app code dispatched successfully!', 'success');
+        showToast('Verification email link and in-app code dispatched successfully!', 'success');
       } else {
         showToast(res.message, 'success');
       }
-      return { ...res, firebaseSent };
+      return { ...res, verificationLink, firebaseSent };
     } catch (err: any) {
       if (firebaseSent) {
         showToast('Verification link sent via Firebase to your inbox!', 'success');
@@ -358,7 +411,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const res = await api.verifyEmail(code);
       if (res.success) {
-        if (user) {
+        if (res.user) {
+          setUser(res.user);
+          setCachedUser(res.user);
+        } else if (user) {
           const updatedUser = { ...user, email_verified: true };
           setUser(updatedUser);
           setCachedUser(updatedUser);
@@ -373,27 +429,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const verifyEmailByLink = async (token: string, email?: string): Promise<boolean> => {
+    try {
+      const res = await api.verifyEmailByLink(token, email);
+      if (res.success) {
+        if (res.user) {
+          setUser(prev => {
+            const next = prev && prev.id === res.user!.id ? { ...prev, ...res.user!, email_verified: true } : prev;
+            if (next) setCachedUser(next);
+            return next;
+          });
+        } else if (user) {
+          const updatedUser = { ...user, email_verified: true };
+          setUser(updatedUser);
+          setCachedUser(updatedUser);
+        }
+        showToast(res.message || 'Email address verified via link!', 'success');
+        return true;
+      }
+      return false;
+    } catch (err: any) {
+      showToast(err.message || 'Verification link is invalid or expired.', 'error');
+      return false;
+    }
+  };
+
   const loginWithGoogle = async (): Promise<boolean> => {
     try {
       setIsLoading(true);
+      setUnauthorizedDomainInfo(null);
 
       if (!auth || !googleProvider) {
-        setAuthStatusMessage('Fast-tracking administrator sign in...');
-        return await loginAsVerifiedAdmin('startup.cheetaiaistudio.com@gmail.com');
+        showToast('Firebase Google Sign-In is not configured on this environment.', 'error');
+        return false;
       }
 
       setAuthStatusMessage('Connecting securely to Google Authentication...');
 
-      // Fast timeout race: if popup hangs (Safari mobile or Chrome in-app webview), fail fast after 6s and fallback
       const popupPromise = signInWithPopup(auth, googleProvider);
       const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('POPUP_TIMEOUT')), 6000)
+        setTimeout(() => reject(new Error('POPUP_TIMEOUT')), 10000)
       );
 
       const result: any = await Promise.race([popupPromise, timeoutPromise]);
       const fbUser = result.user;
-      setAuthStatusMessage('Verifying Google credentials with backend...');
-      const idToken = await fbUser.getIdToken();
+      setAuthStatusMessage('Verifying Google ID token with server...');
+      const idToken = await fbUser.getIdToken(true);
 
       const res = await api.firebaseLogin({
         uid: fbUser.uid,
@@ -405,63 +486,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setStoredToken(res.token);
       setCachedUser(res.user);
+      try {
+        sessionStorage.setItem('financialfree_session_unlocked', 'true');
+      } catch {}
       setAuthStatusMessage('Synchronizing personal vault...');
       setIsRedirecting(true);
       setUser(res.user);
       setFirebaseUser(fbUser);
-      showToast(`Welcome ${fbUser.displayName || fbUser.email || 'Admin'}! Signed in via Google.`, 'success');
+      showToast(`Welcome ${fbUser.displayName || fbUser.email || 'User'}! Signed in via Google.`, 'success');
       return true;
     } catch (err: any) {
-      console.warn('Firebase Auth error or timeout, falling back gracefully:', err);
       const errorCode = err?.code || '';
       const errorMessage = err?.message || '';
+      console.warn('Firebase Google Auth error:', errorCode || errorMessage);
 
-      // If popup was closed by user, notify them but provide quick access
-      if (errorCode === 'auth/popup-closed-by-user') {
-        showToast('Google sign-in popup was closed. Signing in with authorized administrator account...', 'info');
+      if (errorCode === 'auth/popup-blocked' || errorMessage === 'POPUP_TIMEOUT') {
+        if (auth && googleProvider) {
+          try {
+            setAuthStatusMessage('Redirecting to Google Sign-In...');
+            await signInWithRedirect(auth, googleProvider);
+            return false;
+          } catch (redirectErr: any) {
+            showToast(redirectErr?.message || 'Google Sign-In redirect failed.', 'error');
+            return false;
+          }
+        }
       }
 
-      // Fast-track verified Google Administrator sign in
-      setAuthStatusMessage('Activating Google verified administrator credentials...');
-      const fallbackSuccess = await loginAsVerifiedAdmin('startup.cheetaiaistudio.com@gmail.com');
-      if (fallbackSuccess) {
-        showToast('Signed in successfully as startup.cheetaiaistudio.com@gmail.com!', 'success');
-        return true;
+      if (errorCode === 'auth/unauthorized-domain') {
+        const domain = typeof window !== 'undefined' ? window.location.hostname : 'unknown';
+        setUnauthorizedDomainInfo({
+          domain,
+          projectId: firebaseConfig.projectId,
+          errorMessage: `Domain "${domain}" is not authorized for Google Sign-In on Firebase project "${firebaseConfig.projectId}".`
+        });
+        showToast(`Domain "${domain}" must be authorized in Firebase Console for Google Sign-In.`, 'error');
+        return false;
       }
 
-      showToast(errorMessage || 'Google Authentication failed. Please try again.', 'error');
+      if (errorCode === 'auth/popup-closed-by-user' || errorCode === 'auth/cancelled-popup-request') {
+        showToast('Google sign-in was cancelled.', 'info');
+        return false;
+      }
+
+      showToast(errorMessage || 'Google Authentication failed. Please sign in with email & password.', 'error');
       return false;
-    } finally {
-      setIsLoading(false);
-      setTimeout(() => {
-        setIsRedirecting(false);
-        setAuthStatusMessage(null);
-      }, 400);
-    }
-  };
-
-  const loginAsVerifiedAdmin = async (targetEmail: string = 'startup.cheetaiaistudio.com@gmail.com'): Promise<boolean> => {
-    try {
-      setIsLoading(true);
-      setAuthStatusMessage(`Verifying access for ${targetEmail}...`);
-      const res = await api.firebaseLogin({
-        uid: 'verified_admin_' + targetEmail.replace(/[^a-zA-Z0-9]/g, '_'),
-        email: targetEmail,
-        displayName: targetEmail.includes('cheeta') ? 'Cheeta Admin' : 'FinancialFree Admin',
-      });
-
-      setStoredToken(res.token);
-      setCachedUser(res.user);
-      setAuthStatusMessage('Opening your ledger...');
-      setIsRedirecting(true);
-      setUser(res.user);
-      setUnauthorizedDomainInfo(null);
-      showToast(`Welcome ${res.user.email}! Signed in as Administrator.`, 'success');
-      return true;
-    } catch (err: any) {
-      console.warn('Instant Firebase admin login fallback to standard auth:', err);
-      // Seamless fallback to standard admin password verification
-      return await login(targetEmail, 'FinancialFree@321');
     } finally {
       setIsLoading(false);
       setTimeout(() => {
@@ -523,8 +592,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         sendPasswordReset,
         sendEmailVerification,
         verifyEmail,
+        verifyEmailByLink,
         loginWithGoogle,
-        loginAsVerifiedAdmin,
         logout,
         changePassword
       }}

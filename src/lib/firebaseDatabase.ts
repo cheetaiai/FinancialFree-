@@ -19,6 +19,7 @@ import {
   doc,
   setDoc,
   getDoc,
+  getDocFromServer,
   getDocs,
   query,
   where,
@@ -29,7 +30,7 @@ import {
   sendPasswordResetEmail as fbSendPasswordResetEmail
 } from 'firebase/auth';
 import { firestore, auth, isFirebaseConfigured, firebaseConfig } from './firebase';
-import { Person, Transaction, Reminder, User, ShoppingSpend } from '../types';
+import { Person, Transaction, Reminder, User, ShoppingSpend, AdminNotification } from '../types';
 import { localVault } from './api';
 
 // --- FIRESTORE COLLECTION DEFINITIONS ---
@@ -39,6 +40,7 @@ export const FIRESTORE_COLLECTIONS = {
   TRANSACTIONS: 'transactions',
   REMINDERS: 'reminders',
   SHOPPING: 'shopping',
+  NOTIFICATIONS: 'app_notifications',
   METADATA: 'app_metadata'
 } as const;
 
@@ -61,6 +63,78 @@ export function cleanForFirestore<T extends Record<string, any>>(obj: T): Record
     }
   }
   return cleaned;
+}
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId: string | undefined;
+    email: string | null | undefined;
+    emailVerified: boolean | undefined;
+    isAnonymous: boolean | undefined;
+    tenantId: string | null | undefined;
+    providerInfo: {
+      providerId: string;
+      displayName: string | null;
+      email: string | null;
+      photoUrl: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): FirestoreErrorInfo {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth?.currentUser?.uid,
+      email: auth?.currentUser?.email,
+      emailVerified: auth?.currentUser?.emailVerified,
+      isAnonymous: auth?.currentUser?.isAnonymous,
+      tenantId: auth?.currentUser?.tenantId,
+      providerInfo: auth?.currentUser?.providerData.map(provider => ({
+        providerId: provider.providerId,
+        displayName: provider.displayName,
+        email: provider.email,
+        photoUrl: provider.photoURL
+      })) || []
+    },
+    operationType,
+    path
+  };
+  console.warn('Firestore Operation Diagnostic:', JSON.stringify(errInfo));
+  return errInfo;
+}
+
+export async function testFirestoreConnection(): Promise<{ online: boolean; error?: string }> {
+  if (!isFirebaseConfigured || !firestore) {
+    return { online: false, error: 'Firebase is not configured.' };
+  }
+  try {
+    await getDocFromServer(doc(firestore, FIRESTORE_COLLECTIONS.METADATA, 'connection_test'));
+    return { online: true };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.toLowerCase().includes('the client is offline')) {
+      console.warn('Firestore offline diagnostic: check Firebase project configuration or network state.');
+      return { online: false, error: 'Firestore client is offline.' };
+    }
+    return { online: true };
+  }
+}
+
+if (typeof window !== 'undefined' && isFirebaseConfigured) {
+  void testFirestoreConnection();
 }
 
 /**
@@ -608,6 +682,75 @@ export async function syncAllFirestoreToLocalVault(userId?: string): Promise<{
   }
 
   return { peopleHydrated, txsHydrated, remindersHydrated, shoppingHydrated };
+}
+
+/**
+ * Saves an Admin Broadcast Notification directly to Cloud Firestore
+ */
+export async function saveAppNotificationToFirestore(notification: AdminNotification): Promise<boolean> {
+  if (!firestore || !notification?.id) return false;
+  try {
+    await setDoc(
+      doc(firestore, FIRESTORE_COLLECTIONS.NOTIFICATIONS, notification.id),
+      cleanForFirestore({
+        ...notification,
+        syncedAt: new Date().toISOString()
+      }),
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.warn('Firestore notification save notice:', err);
+    return false;
+  }
+}
+
+/**
+ * Fetches notifications targeted at 'all' or the given userId directly from Firestore
+ */
+export async function getAppNotificationsFromFirestore(userId?: string): Promise<AdminNotification[]> {
+  if (!firestore) return [];
+  try {
+    const snap = await getDocs(collection(firestore, FIRESTORE_COLLECTIONS.NOTIFICATIONS));
+    const items: AdminNotification[] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as AdminNotification;
+      if (!data) return;
+      if (!data.targetUserId || data.targetUserId === 'all' || (userId && data.targetUserId === userId)) {
+        const readBy = Array.isArray(data.readBy) ? data.readBy : [];
+        items.push({
+          ...data,
+          id: data.id || docSnap.id,
+          is_read: userId ? readBy.includes(userId) : false
+        });
+      }
+    });
+    return items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  } catch (err) {
+    console.warn('Firestore notifications read notice:', err);
+    return [];
+  }
+}
+
+/**
+ * Marks a notification as read in Firestore for a specific user
+ */
+export async function markAppNotificationReadInFirestore(notificationId: string, userId: string): Promise<boolean> {
+  if (!firestore || !notificationId || !userId) return false;
+  try {
+    const ref = doc(firestore, FIRESTORE_COLLECTIONS.NOTIFICATIONS, notificationId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return false;
+    const data = snap.data() as AdminNotification;
+    const readBy = Array.isArray(data.readBy) ? [...data.readBy] : [];
+    if (!readBy.includes(userId)) {
+      readBy.push(userId);
+      await setDoc(ref, cleanForFirestore({ readBy }), { merge: true });
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

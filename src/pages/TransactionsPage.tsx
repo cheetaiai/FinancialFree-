@@ -27,6 +27,7 @@ import { LiquidSegmentedControl } from '../components/ui/LiquidSegmentedControl'
 import { LiquidDropdown } from '../components/ui/LiquidDropdown';
 import { LiquidModal } from '../components/ui/LiquidModal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { ListRowSkeleton } from '../components/ui/LiquidSkeleton';
 import { Transaction, Person, PaymentMethod } from '../types';
 import { api } from '../lib/api';
 import { useToast } from '../context/ToastContext';
@@ -394,11 +395,11 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({
         <AnimatePresence>
           {showAdvancedFilters && (
             <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              className="overflow-hidden pt-3 border-t border-black/5 dark:border-white/5"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18 }}
+              className="overflow-visible relative z-30 pt-3 border-t border-black/5 dark:border-white/5"
             >
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {/* Person Dropdown */}
@@ -546,7 +547,11 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({
 
       {/* Transactions Table & Responsive Mobile Cards View */}
       <LiquidGlassCard variant="primary" className="p-0 overflow-hidden shadow-sm">
-        {filteredTransactions.length > 0 ? (
+        {isLoading && transactions.length === 0 ? (
+          <div className="p-4">
+            <ListRowSkeleton count={5} />
+          </div>
+        ) : filteredTransactions.length > 0 ? (
           <div>
             {/* Desktop Table View */}
             <div className="hidden md:block overflow-x-auto">

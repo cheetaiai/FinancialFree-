@@ -1,21 +1,18 @@
 import React from 'react';
-import { motion } from 'motion/react';
 import {
   ArrowUpCircle,
   Download,
   CheckCircle2,
-  HardDrive,
   RefreshCw,
   Sparkles,
   ShieldCheck,
-  FileCode,
-  Layers,
-  Check,
-  Info
+  WifiOff,
+  Lock
 } from 'lucide-react';
 import { useAppUpdate } from '../../context/AppUpdateContext';
 import { LiquidGlassCard } from '../ui/LiquidGlassCard';
 import { LiquidButton } from '../ui/LiquidButton';
+import { UpdateBundleSkeleton } from '../ui/LiquidSkeleton';
 
 export const AppUpdateSettingsCard: React.FC = () => {
   const {
@@ -23,9 +20,9 @@ export const AppUpdateSettingsCard: React.FC = () => {
     latestVersion,
     hasUpdateAvailable,
     isUpdateInstalled,
-    installedAt,
     totalSizeFormatted,
-    files,
+    offlineBundle,
+    isOfflineBundleCached,
     openUpdateModal,
     checkForUpdates,
     resetUpdateForTesting,
@@ -48,25 +45,22 @@ export const AppUpdateSettingsCard: React.FC = () => {
               {isUpdateInstalled || !hasUpdateAvailable ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                   <CheckCircle2 size={11} />
-                  <span>Up to Date</span>
+                  <span>Up to Date ({latestVersion})</span>
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 animate-pulse">
                   <Sparkles size={11} />
-                  <span>Update Available</span>
+                  <span>Offline Update Ready ({latestVersion})</span>
                 </span>
               )}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Over-the-air PWA updates, module cache verification, and download analysis.
+              Offline-ready OTA update bundle, skeleton stream verification, and Android APK distribution.
             </p>
           </div>
         </div>
 
-        {/* Action button in card header */}
         <div className="flex items-center gap-2 flex-wrap">
-          {/* USER REQUIREMENT: "once time update the update button not showing in app" */}
-          {/* When update is NOT installed and an update is available: SHOW update button */}
           {hasUpdateAvailable && !isUpdateInstalled ? (
             <LiquidButton
               variant="primary"
@@ -75,42 +69,51 @@ export const AppUpdateSettingsCard: React.FC = () => {
               icon={<Download size={14} />}
               className="font-bold shadow-md shadow-blue-500/20"
             >
-              Download Update ({totalSizeFormatted})
+              Update to {latestVersion} ({totalSizeFormatted})
             </LiquidButton>
           ) : (
-            /* When updated: The update button is NOT showing! Instead a Check for Updates button */
             <LiquidButton
               variant="secondary"
               size="sm"
               onClick={checkForUpdates}
               icon={<RefreshCw size={13} />}
             >
-              Check for Updates
+              Check Updates
             </LiquidButton>
           )}
         </div>
       </div>
 
+      {/* Live Skeleton Loader when Analyzing or Downloading Update */}
+      {(isAnalyzing || isDownloading) && <UpdateBundleSkeleton />}
+
       {/* Version Status Box */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200/50 dark:border-slate-800/50">
         <div>
           <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Installed Version</div>
-          <div className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">
+          <div className="text-xs font-bold font-mono text-slate-800 dark:text-slate-200 mt-0.5">
             {isUpdateInstalled ? latestVersion : currentVersion}
           </div>
         </div>
 
         <div>
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Available Release</div>
-          <div className="text-xs font-bold text-blue-600 dark:text-blue-400 mt-0.5">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Latest Release</div>
+          <div className="text-xs font-bold font-mono text-blue-600 dark:text-blue-400 mt-0.5">
             {latestVersion}
           </div>
         </div>
 
         <div>
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Analyzed Size</div>
-          <div className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5">
-            {totalSizeFormatted}
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Offline Bundle</div>
+          <div className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-0.5 flex items-center gap-1">
+            {isOfflineBundleCached ? (
+              <>
+                <WifiOff size={11} className="text-emerald-500" />
+                <span>Cached Ready</span>
+              </>
+            ) : (
+              <span>{totalSizeFormatted}</span>
+            )}
           </div>
         </div>
 
@@ -124,26 +127,53 @@ export const AppUpdateSettingsCard: React.FC = () => {
             {isUpdateInstalled || !hasUpdateAvailable ? (
               <>
                 <CheckCircle2 size={12} />
-                <span>Installed</span>
+                <span>Features Unlocked</span>
               </>
             ) : (
               <>
-                <Download size={12} />
-                <span>Ready to Download</span>
+                <Lock size={12} />
+                <span>Pending Update</span>
               </>
             )}
           </div>
         </div>
       </div>
 
-      {/* Bottom informational note & analysis toggle */}
+      {/* Pre-Update Locked vs Post-Update Unlocked Feature Preview */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {(offlineBundle?.unlockedFeatures || []).map(feat => (
+          <div
+            key={feat.id}
+            className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+              isUpdateInstalled
+                ? 'bg-emerald-500/10 border-emerald-500/25 text-slate-900 dark:text-white'
+                : 'bg-slate-100/70 dark:bg-slate-950/40 border-slate-200/70 dark:border-white/10 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="font-bold truncate">{feat.title}</div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">{feat.description}</div>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[9px] font-black shrink-0 ${
+                isUpdateInstalled
+                  ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              {isUpdateInstalled ? 'Active' : 'Locked'}
+            </span>
+          </div>
+        ))}
+      </div>
+
       <div className="flex items-center justify-between flex-wrap gap-2 text-xs">
         <div className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
           <ShieldCheck size={14} className="text-emerald-500 shrink-0" />
           <span>
             {isUpdateInstalled || !hasUpdateAvailable
-              ? `Running newest build (${latestVersion}). Update button suppressed.`
-              : `Download payload includes 6.0 GB high-speed offline bundle with verified integrity.`}
+              ? `Running ${latestVersion}. New features active & offline update complete.`
+              : `Tap Update to install offline bundle & unlock ${latestVersion} features.`}
           </span>
         </div>
 
@@ -153,14 +183,13 @@ export const AppUpdateSettingsCard: React.FC = () => {
             className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer flex items-center gap-1"
           >
             <Sparkles size={13} className="text-amber-500" />
-            <span>What's New & Advantages</span>
+            <span>View Update Details</span>
           </button>
 
-          {/* Test reset helper for developer testing */}
           <button
             onClick={resetUpdateForTesting}
             className="text-[11px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors cursor-pointer"
-            title="Reset update state to test the update flow and button again"
+            title="Reset update state to test pre-update vs post-update feature reveal"
           >
             (Reset to test)
           </button>
@@ -169,3 +198,4 @@ export const AppUpdateSettingsCard: React.FC = () => {
     </LiquidGlassCard>
   );
 };
+

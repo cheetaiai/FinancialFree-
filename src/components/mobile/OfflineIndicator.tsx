@@ -93,7 +93,7 @@ export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({ onOpen404 })
               onOpen404?.();
             }
           }}
-          className="fixed bottom-20 left-4 right-4 sm:right-auto sm:max-w-md z-50 flex items-center justify-between gap-2.5 rounded-2xl bg-amber-600/95 text-white px-3.5 py-2.5 text-xs font-bold shadow-2xl backdrop-blur-md border border-amber-400/50 cursor-pointer hover:bg-amber-500 active:scale-98 transition-all"
+          className="fixed bottom-[88px] md:bottom-24 left-3 right-[92px] sm:left-4 sm:right-auto sm:max-w-sm z-40 flex items-center justify-between gap-2 rounded-2xl bg-amber-600/95 text-white px-3 py-2 text-xs font-bold shadow-2xl backdrop-blur-md border border-amber-400/50 cursor-pointer hover:bg-amber-500 active:scale-98 transition-all"
           title="Click to open 404 Network Recovery screen"
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -144,7 +144,7 @@ export const OfflineIndicator: React.FC<OfflineIndicatorProps> = ({ onOpen404 })
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 30, scale: 0.95 }}
           transition={{ duration: 0.25 }}
-          className="fixed bottom-20 left-4 right-4 sm:right-auto sm:max-w-md z-50 flex items-center gap-2 rounded-2xl bg-emerald-600/95 text-white px-3.5 py-2.5 text-xs font-bold shadow-2xl backdrop-blur-md border border-emerald-400/40"
+          className="fixed bottom-[88px] md:bottom-24 left-3 right-[92px] sm:left-4 sm:right-auto sm:max-w-sm z-40 flex items-center gap-2 rounded-2xl bg-emerald-600/95 text-white px-3 py-2 text-xs font-bold shadow-2xl backdrop-blur-md border border-emerald-400/40"
         >
           <Wifi size={16} className="text-emerald-200 shrink-0" />
           <span>Online — Cloud synchronization restored</span>

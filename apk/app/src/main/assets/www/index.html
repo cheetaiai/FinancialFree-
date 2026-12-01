@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en" class="notranslate" translate="no">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>FinancialFree — Personal Lending & Return Tracker</title>
+    <meta name="description" content="Personal money lending and return tracking system with Apple-inspired Liquid Glass UI, balance calculations, multi-period analytics, and WebAuthn biometric privacy lock." />
+    <meta name="theme-color" content="#090d16" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="google" content="notranslate" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+    <!-- Suppress benign Vite HMR WebSocket disconnect messages in AI Studio iframe environment -->
+    <script>
+      (function() {
+        function isViteWsError(err) {
+          if (!err) return false;
+          var str = String(err.message || err.reason || err || '');
+          return str.indexOf('WebSocket') !== -1 || str.indexOf('[vite]') !== -1;
+        }
+        window.addEventListener('unhandledrejection', function(event) {
+          if (isViteWsError(event.reason)) {
+            event.preventDefault();
+            if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+          }
+        }, true);
+        window.addEventListener('error', function(event) {
+          if (isViteWsError(event.message) || isViteWsError(event.error)) {
+            event.preventDefault();
+            if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+          }
+        }, true);
+      })();
+    </script>
+
+    <!-- Android & Mobile Web App Standalone Mode -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="application-name" content="FinancialFree" />
+
+    <!-- iOS / iPhone & iPad Safari Standalone App Tags -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="FinancialFree" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+
+    <!-- Favicon & PWA Icons -->
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta property="og:title" content="FinancialFree — Personal Lending & Return Tracker" />
+    <meta property="og:description" content="Personal money lending and return tracking system with Apple-inspired Liquid Glass UI, balance calculations, multi-period analytics, and WebAuthn biometric privacy lock." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="module" crossorigin src="/assets/index-CN1owvTT.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/vendor-icons-Iqeuq9ia.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-charts-DT-adLRj.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-motion-D5iXEkfm.js">
+    <link rel="modulepreload" crossorigin href="/assets/vendor-pdf-DzCO1NCN.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-CZ2csR7R.css">
+  <link rel="manifest" href="/manifest.webmanifest"><script id="vite-plugin-pwa:register-sw" src="/registerSW.js"></script></head>
+  <body class="notranslate">
+    <div id="root" class="notranslate" translate="no"></div>
+  </body>
+</html>
+

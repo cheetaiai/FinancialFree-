@@ -26,14 +26,19 @@ import {
   Coffee,
   RefreshCw,
   Check,
-  Calendar
+  Calendar,
+  Upload,
+  AlertTriangle
 } from 'lucide-react';
 import { ShoppingSpend, ShoppingCategory, PaymentMethod, VerifiedShoppingBill } from '../types';
 import { LiquidGlassCard } from '../components/ui/LiquidGlassCard';
 import { LiquidButton } from '../components/ui/LiquidButton';
+import { LiquidSkeleton, ListRowSkeleton } from '../components/ui/LiquidSkeleton';
 import { useToast } from '../context/ToastContext';
+import { useAppUpdate } from '../context/AppUpdateContext';
 import { CameraCaptureModal } from '../components/camera/CameraCaptureModal';
-import { playGivenMoneySound, playTickSound } from '../lib/soundEffects';
+import { playGivenMoneySound, playNotificationSound } from '../lib/soundEffects';
+import { sendAppNotification } from '../lib/notifications';
 import { api } from '../lib/api';
 import { exportShoppingSpendsPdf } from '../lib/pdfExport';
 import {
@@ -68,6 +73,7 @@ type MainCategoryFilter = 'all' | 'groceries' | 'shopping' | 'home_services';
 
 export const ShoppingGroceriesPage: React.FC = () => {
   const { showToast } = useToast();
+  const { isUpdateInstalled, latestVersion, openUpdateModal } = useAppUpdate();
 
   // State: List of shopping & home spends (clean slate)
   const [spends, setSpends] = useState<ShoppingSpend[]>(() => {
@@ -104,6 +110,8 @@ export const ShoppingGroceriesPage: React.FC = () => {
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [verifiedBillData, setVerifiedBillData] = useState<VerifiedShoppingBill | null>(null);
   const [isVerifyingBill, setIsVerifyingBill] = useState(false);
+  const fileUploadInputRef = React.useRef<HTMLInputElement | null>(null);
+  const amountInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Dual-sync data loss fix: Fetch from Firestore & server on mount and whenever user returns
   useEffect(() => {
@@ -202,9 +210,68 @@ export const ShoppingGroceriesPage: React.FC = () => {
 
   const [autoAddOnScan, setAutoAddOnScan] = useState<boolean>(false);
 
+  // Compress selected image before uploading to Gemini AI & Firestore (<350KB)
+  const compressImageFile = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to read selected image file.'));
+      reader.onload = () => {
+        const rawDataUrl = reader.result as string;
+        const img = new Image();
+        img.onerror = () => resolve(rawDataUrl);
+        img.onload = () => {
+          const maxDim = 1280;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            if (width >= height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return resolve(rawDataUrl);
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL('image/jpeg', 0.84));
+        };
+        img.src = rawDataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleUploadImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Please select a valid image file (JPG, PNG, WEBP).', 'error');
+      return;
+    }
+    try {
+      const dataUrl = await compressImageFile(file);
+      setFormReceiptImage(dataUrl);
+      if (!isModalOpen) setIsModalOpen(true);
+      await handleVerifyBill(dataUrl, autoAddOnScan);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not process the selected image.', 'error');
+    }
+  };
+
   // Directly add verified item and store in Firebase Firestore first
   const handleDirectAddVerifiedItem = async (verified: VerifiedShoppingBill, receiptImg?: string) => {
-    const amount = Number(verified.total_amount) || Number(verified.mrp) || 100;
+    const amount = Number(verified.total_amount) || Number(verified.mrp) || 0;
+    if (!verified.is_verified_bill || amount <= 0) {
+      showToast('Photo attached! Please confirm product name and enter the amount (₹) before saving.', 'info');
+      setTimeout(() => amountInputRef.current?.focus(), 100);
+      return;
+    }
+
     const now = new Date().toISOString();
     const isHome = CATEGORY_CONFIG[verified.category]?.isHomeService ?? false;
     const newSpend: ShoppingSpend = {
@@ -232,7 +299,6 @@ export const ShoppingGroceriesPage: React.FC = () => {
     // Update state immediately
     setSpends(prev => [newSpend, ...prev]);
     setIsModalOpen(false);
-    playTickSound();
     playGivenMoneySound();
     setAddedSuccessItem({ title: newSpend.title, amount });
     setTimeout(() => setAddedSuccessItem(null), 1800);
@@ -241,6 +307,13 @@ export const ShoppingGroceriesPage: React.FC = () => {
     const ok = await storeShoppingSpendInFirestore(newSpend);
     // Sync to server API
     api.saveShoppingSpend(newSpend).catch(() => {});
+
+    sendAppNotification({
+      title: 'Scanned Item Saved',
+      body: `${newSpend.title} • ₹${amount.toLocaleString('en-IN')} (${ok ? 'Synced to Cloud Vault' : 'Saved locally'})`,
+      tag: 'shopping-scan',
+      soundType: 'none'
+    }).catch(() => {});
 
     if (ok) {
       showToast(`✓ Added "${newSpend.title}" & backed up to Firebase Firestore!`, 'success');
@@ -274,16 +347,21 @@ export const ShoppingGroceriesPage: React.FC = () => {
       if (result.batch_number) setFormBatchNumber(result.batch_number);
       if (result.is_product_scan) setFormIsProductScan(true);
 
-      const label = result.is_product_scan ? 'Product Pack & MRP' : 'Bill';
-      showToast(`✓ ${label} Analyzed! MRP: ₹${result.mrp || result.total_amount} | ${result.brand || result.merchant || 'Store'}`, 'success');
-      playTickSound();
+      if (result.is_verified_bill && result.total_amount > 0) {
+        const label = result.is_product_scan ? 'Product Pack & MRP' : 'Bill';
+        showToast(`✓ ${label} Analyzed! MRP: ₹${result.mrp || result.total_amount} | ${result.brand || result.merchant || 'Store'}`, 'success');
+        playNotificationSound();
 
-      if (autoAdd || autoAddOnScan) {
-        await handleDirectAddVerifiedItem(result, imageDataUrl);
+        if (autoAdd || autoAddOnScan) {
+          await handleDirectAddVerifiedItem(result, imageDataUrl);
+        }
+      } else {
+        showToast(result.summary || 'Photo attached. Please confirm product name and amount (₹).', 'info');
+        setTimeout(() => amountInputRef.current?.focus(), 120);
       }
     } catch (err: any) {
       console.warn('AI verification notice:', err);
-      showToast(err.message || 'Could not analyze with AI. Photo attached.', 'error');
+      showToast(err.message || 'Could not analyze with AI. Photo attached — please enter details manually.', 'error');
     } finally {
       setIsVerifyingBill(false);
     }
@@ -417,11 +495,17 @@ export const ShoppingGroceriesPage: React.FC = () => {
 
       setSpends(prev => [newSpend, ...prev]);
       setIsModalOpen(false);
-      playTickSound();
       playGivenMoneySound();
       setAddedSuccessItem({ title: newSpend.title, amount: parsedAmount });
       setTimeout(() => setAddedSuccessItem(null), 1500);
       showToast(`Added ₹${parsedAmount} for "${newSpend.title}". Saved to Firestore backup!`, 'success');
+
+      sendAppNotification({
+        title: 'Spend Recorded',
+        body: `₹${parsedAmount.toLocaleString('en-IN')} • ${newSpend.title}`,
+        tag: 'shopping-save',
+        soundType: 'none'
+      }).catch(() => {});
 
       // 1. Store directly in Firebase Firestore first to guarantee zero data loss
       storeShoppingSpendInFirestore(newSpend).catch(err => console.warn('Firestore direct write note:', err));
@@ -544,13 +628,27 @@ export const ShoppingGroceriesPage: React.FC = () => {
       {/* Top Header & Action Toolbar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2.5">
               <span>Shopping 🛍️ & Groceries</span>
             </h1>
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
               Daily Living Hub
             </span>
+            {isUpdateInstalled ? (
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25">
+                ✓ {latestVersion} Pro AI Scanner Unlocked
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={openUpdateModal}
+                className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                title="Download offline update to unlock v.6.4.4 Pro enhancements"
+              >
+                ✨ {latestVersion} Offline Update Available • Unlock Pro
+              </button>
+            )}
           </div>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
             Track daily groceries, supermarket restocks, personal shopping & home services expenses separately with zero data loss.
@@ -566,6 +664,20 @@ export const ShoppingGroceriesPage: React.FC = () => {
           >
             <Download size={15} className="text-emerald-600 dark:text-emerald-400" />
             <span>Download Spends PDF</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAutoAddOnScan(false);
+              handleOpenAddModal(undefined, false);
+              setTimeout(() => fileUploadInputRef.current?.click(), 80);
+            }}
+            className="px-3.5 py-2 rounded-2xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center gap-1.5 border border-slate-200/80 dark:border-white/15 shadow-xs cursor-pointer transition-all"
+            title="Upload a photo of product label, MRP, or bill for AI analysis"
+          >
+            <Upload size={14} className="text-indigo-600 dark:text-indigo-400" />
+            <span>Upload Photo Scan</span>
           </button>
 
           <button
@@ -781,7 +893,9 @@ export const ShoppingGroceriesPage: React.FC = () => {
 
       {/* Spends List */}
       <div className="space-y-3">
-        {filteredSpends.length > 0 ? (
+        {isLoadingServer && spends.length === 0 ? (
+          <ListRowSkeleton count={4} />
+        ) : filteredSpends.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {filteredSpends.map(item => {
               const catCfg = CATEGORY_CONFIG[item.category] || CATEGORY_CONFIG.other;
@@ -1046,6 +1160,7 @@ export const ShoppingGroceriesPage: React.FC = () => {
                     </div>
                   </div>
                   <input
+                    ref={amountInputRef}
                     type="number"
                     step="any"
                     min="1"
@@ -1117,8 +1232,8 @@ export const ShoppingGroceriesPage: React.FC = () => {
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
                     Payment Method
                   </label>
-                  <div className="grid grid-cols-4 gap-1.5 mt-1">
-                    {(['UPI', 'Cash', 'Bank Transfer', 'Card'] as PaymentMethod[]).map(pm => (
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 mt-1">
+                    {(['UPI', 'Cash', 'Bank Transfer', 'Card', 'Other'] as PaymentMethod[]).map(pm => (
                       <button
                         key={pm}
                         type="button"
@@ -1252,31 +1367,58 @@ export const ShoppingGroceriesPage: React.FC = () => {
                     )}
                   </div>
 
-                  {/* AI Assistant Verifying Spinner Card */}
+                  {/* AI Assistant Verifying Skeleton Card */}
                   {isVerifyingBill && (
-                    <div className="p-3.5 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 flex items-center gap-3 animate-pulse">
-                      <div className="w-9 h-9 rounded-xl bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                        <RefreshCw size={16} className="animate-spin" />
-                      </div>
-                      <div className="flex-1">
-                        <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                          <Sparkles size={13} className="text-amber-400 animate-pulse" />
-                          <span>AI Assistant: Analyzing Product Pack & MRP with Gemini...</span>
+                    <div className="p-3.5 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 space-y-2.5">
+                      <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-xl bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                          <RefreshCw size={16} className="animate-spin" />
                         </div>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                          Extracting brand, printed MRP, net quantity, expiry date, store name & price
-                        </p>
+                        <div className="flex-1">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                            <Sparkles size={13} className="text-amber-400 animate-pulse" />
+                            <span>AI Assistant: Analyzing Product Pack & MRP with Gemini...</span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                            Extracting brand, printed MRP, net quantity, expiry date, store name & price
+                          </p>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <LiquidSkeleton className="h-6 rounded-lg" />
+                        <LiquidSkeleton className="h-6 rounded-lg" />
+                        <LiquidSkeleton className="h-6 rounded-lg" />
                       </div>
                     </div>
                   )}
 
-                  {/* AI Verified Results Card */}
+                  {/* AI Verified / Unverified Results Card */}
                   {verifiedBillData && !isVerifyingBill && (
-                    <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-blue-500/10 border border-emerald-500/30 space-y-2.5">
+                    <div
+                      className={`p-3.5 rounded-2xl border space-y-2.5 ${
+                        verifiedBillData.is_verified_bill
+                          ? 'bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-blue-500/10 border-emerald-500/30'
+                          : 'bg-amber-500/10 border-amber-500/30'
+                      }`}
+                    >
                       <div className="flex items-center justify-between flex-wrap gap-2">
-                        <div className="flex items-center gap-1.5 text-xs font-black text-emerald-800 dark:text-emerald-300">
-                          <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400" />
-                          <span>AI Analyzed {verifiedBillData.is_product_scan ? 'Product Packaging' : 'Receipt'} ({verifiedBillData.confidence_score}% Confidence)</span>
+                        <div
+                          className={`flex items-center gap-1.5 text-xs font-black ${
+                            verifiedBillData.is_verified_bill
+                              ? 'text-emerald-800 dark:text-emerald-300'
+                              : 'text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          {verifiedBillData.is_verified_bill ? (
+                            <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400" />
+                          ) : (
+                            <AlertTriangle size={16} className="text-amber-600 dark:text-amber-400" />
+                          )}
+                          <span>
+                            {verifiedBillData.is_verified_bill
+                              ? `AI Analyzed ${verifiedBillData.is_product_scan ? 'Product Packaging' : 'Receipt'} (${verifiedBillData.confidence_score}% Confidence)`
+                              : 'Manual Review Required — Enter Amount & Title'}
+                          </span>
                         </div>
                         {(verifiedBillData.brand || verifiedBillData.merchant) && (
                           <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-900 dark:text-emerald-200 border border-emerald-500/30">
@@ -1290,23 +1432,25 @@ export const ShoppingGroceriesPage: React.FC = () => {
                       </p>
 
                       {/* Product pack details chips */}
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {verifiedBillData.mrp && (
-                          <span className="px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold">
-                            MRP: ₹{verifiedBillData.mrp}
-                          </span>
-                        )}
-                        {verifiedBillData.net_quantity && (
-                          <span className="px-2 py-0.5 rounded-lg bg-blue-500/20 text-blue-800 dark:text-blue-300 text-[10px] font-bold">
-                            Net Qty: {verifiedBillData.net_quantity}
-                          </span>
-                        )}
-                        {verifiedBillData.expiry_date && (
-                          <span className="px-2 py-0.5 rounded-lg bg-rose-500/20 text-rose-800 dark:text-rose-300 text-[10px] font-bold">
-                            Exp: {verifiedBillData.expiry_date}
-                          </span>
-                        )}
-                      </div>
+                      {(verifiedBillData.mrp || verifiedBillData.net_quantity || verifiedBillData.expiry_date) && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {verifiedBillData.mrp && (
+                            <span className="px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold">
+                              MRP: ₹{verifiedBillData.mrp}
+                            </span>
+                          )}
+                          {verifiedBillData.net_quantity && (
+                            <span className="px-2 py-0.5 rounded-lg bg-blue-500/20 text-blue-800 dark:text-blue-300 text-[10px] font-bold">
+                              Net Qty: {verifiedBillData.net_quantity}
+                            </span>
+                          )}
+                          {verifiedBillData.expiry_date && (
+                            <span className="px-2 py-0.5 rounded-lg bg-rose-500/20 text-rose-800 dark:text-rose-300 text-[10px] font-bold">
+                              Exp: {verifiedBillData.expiry_date}
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {verifiedBillData.items && verifiedBillData.items.length > 0 && (
                         <div className="space-y-1.5 pt-1.5 border-t border-emerald-500/20">
@@ -1327,7 +1471,16 @@ export const ShoppingGroceriesPage: React.FC = () => {
 
                       <div className="flex items-center justify-between pt-1 border-t border-emerald-500/20 text-xs">
                         <span className="font-bold text-slate-900 dark:text-white">
-                          Verified Total: <strong className="text-emerald-700 dark:text-emerald-400 font-mono text-sm font-black">₹{verifiedBillData.total_amount.toLocaleString('en-IN')}</strong>
+                          {verifiedBillData.total_amount > 0 ? (
+                            <>
+                              Verified Total:{' '}
+                              <strong className="text-emerald-700 dark:text-emerald-400 font-mono text-sm font-black">
+                                ₹{verifiedBillData.total_amount.toLocaleString('en-IN')}
+                              </strong>
+                            </>
+                          ) : (
+                            <span className="text-amber-700 dark:text-amber-300">Amount not detected — fill above</span>
+                          )}
                         </span>
                         <button
                           type="button"
@@ -1337,21 +1490,23 @@ export const ShoppingGroceriesPage: React.FC = () => {
                           className="text-[11px] font-bold text-indigo-700 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
                         >
                           <RefreshCw size={11} />
-                          <span>Re-Analyze Bill</span>
+                          <span>Re-Analyze Photo</span>
                         </button>
                       </div>
 
-                      {/* Immediate 1-Tap Save to List & Firestore */}
-                      <div className="pt-2 border-t border-emerald-500/25">
-                        <button
-                          type="button"
-                          onClick={() => handleDirectAddVerifiedItem(verifiedBillData, formReceiptImage)}
-                          className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-emerald-500/25 cursor-pointer active:scale-95 transition-all"
-                        >
-                          <Sparkles size={15} className="text-amber-300 animate-pulse" />
-                          <span>✨ Add Scanned Product to List (Auto-Saves to Firebase)</span>
-                        </button>
-                      </div>
+                      {/* Immediate 1-Tap Save to List & Firestore when amount was detected */}
+                      {verifiedBillData.is_verified_bill && verifiedBillData.total_amount > 0 && (
+                        <div className="pt-2 border-t border-emerald-500/25">
+                          <button
+                            type="button"
+                            onClick={() => handleDirectAddVerifiedItem(verifiedBillData, formReceiptImage)}
+                            className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-emerald-500/25 cursor-pointer active:scale-95 transition-all"
+                          >
+                            <Sparkles size={15} className="text-amber-300 animate-pulse" />
+                            <span>✨ Add Scanned Product to List (Auto-Saves to Firebase)</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1411,10 +1566,10 @@ export const ShoppingGroceriesPage: React.FC = () => {
 
                       <button
                         type="button"
-                        onClick={() => setIsCameraOpen(true)}
+                        onClick={() => fileUploadInputRef.current?.click()}
                         className="px-3 py-2 rounded-xl border border-dashed border-slate-300 dark:border-white/20 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:text-indigo-600 hover:border-indigo-400 flex items-center gap-1.5 cursor-pointer transition-colors"
                       >
-                        <Sparkles size={13} className="text-amber-500" />
+                        <Upload size={13} className="text-indigo-500" />
                         <span>Upload Pack Photo & AI Verify</span>
                       </button>
                     </div>
@@ -1444,6 +1599,15 @@ export const ShoppingGroceriesPage: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Hidden Photo Upload Input for AI Pack/Receipt Verification */}
+      <input
+        ref={fileUploadInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleUploadImageFile}
+      />
 
       {/* Camera Capture Modal */}
       {isCameraOpen && (

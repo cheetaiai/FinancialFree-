@@ -227,7 +227,8 @@ var DatabaseService = class {
       transactions: [],
       reminders: [],
       shopping_spends: [],
-      public_shares: []
+      public_shares: [],
+      notifications: []
     };
     this.sessions = /* @__PURE__ */ new Map();
     this.isCloudSynced = false;
@@ -252,11 +253,13 @@ var DatabaseService = class {
             if (parsed && (Array.isArray(parsed.people) || Array.isArray(parsed.transactions) || Array.isArray(parsed.users))) {
               this.data = {
                 users: Array.isArray(parsed.users) ? parsed.users : [],
+                verificationCodes: Array.isArray(parsed.verificationCodes) ? parsed.verificationCodes : [],
                 people: Array.isArray(parsed.people) ? parsed.people : [],
                 transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
                 reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
                 shopping_spends: Array.isArray(parsed.shopping_spends) ? parsed.shopping_spends : [],
-                public_shares: Array.isArray(parsed.public_shares) ? parsed.public_shares : []
+                public_shares: Array.isArray(parsed.public_shares) ? parsed.public_shares : [],
+                notifications: Array.isArray(parsed.notifications) ? parsed.notifications : []
               };
               break;
             }
@@ -440,6 +443,34 @@ var DatabaseService = class {
     }
     this.scheduleAutomatedBackup();
   }
+  generateAccountNumber(seed) {
+    const hash = crypto.createHash("sha256").update(`${seed || ""}:${Date.now()}:${crypto.randomBytes(6).toString("hex")}`).digest("hex").toUpperCase();
+    return `FF-${hash.slice(0, 6)}-${hash.slice(6, 10)}`;
+  }
+  ensureAccountNumber(user) {
+    if (!user.account_number || !/^FF-[A-Z0-9]{6}-[A-Z0-9]{4}$/.test(user.account_number)) {
+      const deterministicHex = crypto.createHash("sha256").update(`ff_acc:${user.id}:${user.email.toLowerCase()}`).digest("hex").toUpperCase();
+      user.account_number = `FF-${deterministicHex.slice(0, 6)}-${deterministicHex.slice(6, 10)}`;
+    }
+    return user.account_number;
+  }
+  formatSafeUser(user, overrides) {
+    const accountNumber = this.ensureAccountNumber(user);
+    return {
+      id: user.id,
+      email: user.email,
+      account_number: accountNumber,
+      name: user.name || user.email.split("@")[0],
+      phone: user.phone || "",
+      role: user.role || "user",
+      email_verified: !!user.email_verified,
+      approval_status: user.approval_status || "approved",
+      avatar_url: user.avatar_url,
+      created_at: user.created_at,
+      updated_at: user.updated_at,
+      ...overrides
+    };
+  }
   ensureAdminCredentials() {
     const auth = hashPassword("FinancialFree@321");
     const adminDefs = [
@@ -471,22 +502,53 @@ var DatabaseService = class {
         aliases: ["noorjahan77027@gmail.com"]
       }
     ];
+    let modified = false;
+    const updatedUsers = [];
     for (const def of adminDefs) {
       const existingUser = this.data.users.find(
         (u) => u.id === def.id || def.aliases.some((alias) => u.email.toLowerCase() === alias.toLowerCase())
       );
       if (existingUser) {
-        existingUser.email = def.email;
-        if (!existingUser.name) existingUser.name = def.name;
-        if (!existingUser.phone) existingUser.phone = def.phone;
-        existingUser.role = "admin";
-        existingUser.email_verified = true;
-        existingUser.approval_status = "approved";
-        existingUser.password_hash = auth.hash;
-        existingUser.salt = auth.salt;
-        existingUser.updated_at = (/* @__PURE__ */ new Date()).toISOString();
+        let userChanged = false;
+        if (existingUser.email !== def.email) {
+          existingUser.email = def.email;
+          userChanged = true;
+        }
+        if (!existingUser.name) {
+          existingUser.name = def.name;
+          userChanged = true;
+        }
+        if (!existingUser.phone) {
+          existingUser.phone = def.phone;
+          userChanged = true;
+        }
+        if (existingUser.role !== "admin") {
+          existingUser.role = "admin";
+          userChanged = true;
+        }
+        if (!existingUser.email_verified) {
+          existingUser.email_verified = true;
+          userChanged = true;
+        }
+        if (existingUser.approval_status !== "approved") {
+          existingUser.approval_status = "approved";
+          userChanged = true;
+        }
+        const hadAcc = Boolean(existingUser.account_number);
+        this.ensureAccountNumber(existingUser);
+        if (!hadAcc && existingUser.account_number) userChanged = true;
+        if (!existingUser.password_hash || !existingUser.salt) {
+          existingUser.password_hash = auth.hash;
+          existingUser.salt = auth.salt;
+          userChanged = true;
+        }
+        if (userChanged) {
+          existingUser.updated_at = (/* @__PURE__ */ new Date()).toISOString();
+          modified = true;
+          updatedUsers.push(existingUser);
+        }
       } else {
-        this.data.users.push({
+        const newAdmin = {
           id: def.id,
           email: def.email,
           name: def.name,
@@ -498,13 +560,27 @@ var DatabaseService = class {
           salt: auth.salt,
           created_at: (/* @__PURE__ */ new Date()).toISOString(),
           updated_at: (/* @__PURE__ */ new Date()).toISOString()
-        });
+        };
+        this.ensureAccountNumber(newAdmin);
+        this.data.users.push(newAdmin);
+        modified = true;
+        updatedUsers.push(newAdmin);
       }
     }
-    this.saveToFile();
     for (const u of this.data.users) {
-      firestoreRest.setDoc("users", u.id, u).catch(() => {
-      });
+      const hadAcc = Boolean(u.account_number);
+      this.ensureAccountNumber(u);
+      if (!hadAcc && u.account_number) {
+        modified = true;
+        updatedUsers.push(u);
+      }
+    }
+    if (modified) {
+      this.saveToFile();
+      for (const u of updatedUsers) {
+        firestoreRest.setDoc("users", u.id, u).catch(() => {
+        });
+      }
     }
   }
   seedInitialData() {
@@ -522,9 +598,10 @@ var DatabaseService = class {
       created_at: nowIso,
       updated_at: nowIso
     };
+    this.ensureAccountNumber(user1);
     const user2 = {
       id: "usr_admin_financialfree",
-      email: "financiFinancial@free.com",
+      email: "Financial@free.com",
       name: "FinancialFree Admin",
       phone: "+91 9988776655",
       role: "admin",
@@ -534,6 +611,7 @@ var DatabaseService = class {
       created_at: nowIso,
       updated_at: nowIso
     };
+    this.ensureAccountNumber(user2);
     const user3 = {
       id: "usr_admin_noorjahan",
       email: "noorjahan77027@gmail.com",
@@ -546,6 +624,7 @@ var DatabaseService = class {
       created_at: nowIso,
       updated_at: nowIso
     };
+    this.ensureAccountNumber(user3);
     this.data = {
       users: [user1, user2, user3],
       verificationCodes: [],
@@ -603,18 +682,7 @@ var DatabaseService = class {
     this.sessions.set(token, { userId: user.id, email: user.email, expiresAt });
     return {
       token,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name || user.email.split("@")[0],
-        phone: user.phone || "",
-        role: user.role || "admin",
-        email_verified: !!user.email_verified,
-        approval_status: user.approval_status || "approved",
-        avatar_url: user.avatar_url,
-        created_at: user.created_at,
-        updated_at: user.updated_at
-      }
+      user: this.formatSafeUser(user, { role: user.role || "admin" })
     };
   }
   register(data) {
@@ -657,9 +725,11 @@ var DatabaseService = class {
     const approvalStatus = isAutoApproved ? "approved" : "pending";
     const auth = hashPassword(data.password);
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const newUserId = "usr_" + crypto.randomBytes(8).toString("hex");
     const newUser = {
-      id: "usr_" + crypto.randomBytes(8).toString("hex"),
+      id: newUserId,
       email: cleanEmail,
+      account_number: this.generateAccountNumber(`${newUserId}:${cleanEmail}`),
       name: data.name?.trim() || cleanEmail.split("@")[0],
       phone: "",
       role: targetRole,
@@ -680,17 +750,7 @@ var DatabaseService = class {
         requires_approval: true,
         status: "pending_approval",
         message: "Your registration request has been submitted to the admin for approval. You will be able to log in once an administrator approves your account.",
-        user: {
-          id: newUser.id,
-          email: newUser.email,
-          name: newUser.name,
-          phone: newUser.phone,
-          role: newUser.role,
-          email_verified: false,
-          approval_status: "pending",
-          created_at: newUser.created_at,
-          updated_at: newUser.updated_at
-        }
+        user: this.formatSafeUser(newUser, { email_verified: false, approval_status: "pending" })
       };
     }
     const token = createSignedToken(newUser.id, newUser.email);
@@ -699,56 +759,25 @@ var DatabaseService = class {
     return {
       token,
       requires_approval: false,
-      user: {
-        id: newUser.id,
-        email: newUser.email,
-        name: newUser.name,
-        phone: newUser.phone,
-        role: newUser.role,
-        email_verified: true,
-        approval_status: "approved",
-        created_at: newUser.created_at,
-        updated_at: newUser.updated_at
-      }
+      user: this.formatSafeUser(newUser, { email_verified: true, approval_status: "approved" })
     };
   }
   // --- Admin User Management & Approval Methods ---
   getPendingUsers() {
     this.ensureAdminCredentials();
-    return this.data.users.filter((u) => u.approval_status === "pending").slice().sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()).map((u) => ({
-      id: u.id,
-      email: u.email,
-      name: u.name || u.email.split("@")[0],
-      phone: u.phone || "",
-      role: u.role || "user",
-      email_verified: !!u.email_verified,
-      approval_status: "pending",
-      avatar_url: u.avatar_url,
-      created_at: u.created_at,
-      updated_at: u.updated_at
-    }));
+    return this.data.users.filter((u) => u.approval_status === "pending").slice().sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()).map((u) => this.formatSafeUser(u, { approval_status: "pending" }));
   }
   approveUser(targetUserId, adminId) {
     const user = this.data.users.find((u) => u.id === targetUserId);
     if (!user) throw new Error("User not found");
     user.approval_status = "approved";
     user.email_verified = true;
+    this.ensureAccountNumber(user);
     user.updated_at = (/* @__PURE__ */ new Date()).toISOString();
     this.saveToFile();
     firestoreRest.setDoc("users", user.id, user).catch(() => {
     });
-    return {
-      id: user.id,
-      email: user.email,
-      name: user.name || user.email.split("@")[0],
-      phone: user.phone || "",
-      role: user.role || "user",
-      email_verified: true,
-      approval_status: "approved",
-      avatar_url: user.avatar_url,
-      created_at: user.created_at,
-      updated_at: user.updated_at
-    };
+    return this.formatSafeUser(user, { email_verified: true, approval_status: "approved" });
   }
   fastTrackApprove(email) {
     const cleanEmail = email.trim().toLowerCase();
@@ -758,6 +787,7 @@ var DatabaseService = class {
     }
     user.approval_status = "approved";
     user.email_verified = true;
+    this.ensureAccountNumber(user);
     user.updated_at = (/* @__PURE__ */ new Date()).toISOString();
     this.saveToFile();
     firestoreRest.setDoc("users", user.id, user).catch(() => {
@@ -767,40 +797,19 @@ var DatabaseService = class {
     this.sessions.set(token, { userId: user.id, email: user.email, expiresAt });
     return {
       token,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name || user.email.split("@")[0],
-        phone: user.phone || "",
-        role: user.role || "user",
-        email_verified: true,
-        approval_status: "approved",
-        avatar_url: user.avatar_url,
-        created_at: user.created_at,
-        updated_at: user.updated_at
-      }
+      user: this.formatSafeUser(user, { email_verified: true, approval_status: "approved" })
     };
   }
   rejectUser(targetUserId, adminId) {
     const user = this.data.users.find((u) => u.id === targetUserId);
     if (!user) throw new Error("User not found");
     user.approval_status = "rejected";
+    this.ensureAccountNumber(user);
     user.updated_at = (/* @__PURE__ */ new Date()).toISOString();
     this.saveToFile();
     firestoreRest.setDoc("users", user.id, user).catch(() => {
     });
-    return {
-      id: user.id,
-      email: user.email,
-      name: user.name || user.email.split("@")[0],
-      phone: user.phone || "",
-      role: user.role || "user",
-      email_verified: false,
-      approval_status: "rejected",
-      avatar_url: user.avatar_url,
-      created_at: user.created_at,
-      updated_at: user.updated_at
-    };
+    return this.formatSafeUser(user, { email_verified: false, approval_status: "rejected" });
   }
   getUserApprovalStatus(email) {
     const cleanEmail = email.trim().toLowerCase();
@@ -820,18 +829,7 @@ var DatabaseService = class {
   }
   getUsers() {
     this.ensureAdminCredentials();
-    return this.data.users.slice().sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()).map((u) => ({
-      id: u.id,
-      email: u.email,
-      name: u.name || u.email.split("@")[0],
-      phone: u.phone || "",
-      role: u.role || "user",
-      email_verified: !!u.email_verified,
-      approval_status: u.approval_status || "approved",
-      avatar_url: u.avatar_url,
-      created_at: u.created_at,
-      updated_at: u.updated_at
-    }));
+    return this.data.users.slice().sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()).map((u) => this.formatSafeUser(u));
   }
   adminCreateUser(data) {
     if (!data.email || !data.email.trim()) {
@@ -850,13 +848,16 @@ var DatabaseService = class {
     }
     const auth = hashPassword(data.password);
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const newUserId = "usr_" + crypto.randomBytes(8).toString("hex");
     const newUser = {
-      id: "usr_" + crypto.randomBytes(8).toString("hex"),
+      id: newUserId,
       email: cleanEmail,
+      account_number: this.generateAccountNumber(`${newUserId}:${cleanEmail}`),
       name: data.name?.trim() || cleanEmail.split("@")[0],
       phone: "",
       role: data.role || "user",
       email_verified: data.role === "admin",
+      approval_status: "approved",
       password_hash: auth.hash,
       salt: auth.salt,
       created_at: nowIso,
@@ -866,16 +867,7 @@ var DatabaseService = class {
     this.saveToFile();
     firestoreRest.setDoc("users", newUser.id, newUser).catch(() => {
     });
-    return {
-      id: newUser.id,
-      email: newUser.email,
-      name: newUser.name,
-      phone: newUser.phone,
-      role: newUser.role,
-      email_verified: newUser.email_verified,
-      created_at: newUser.created_at,
-      updated_at: newUser.updated_at
-    };
+    return this.formatSafeUser(newUser);
   }
   adminDeleteUser(userId, currentAdminId) {
     if (userId === currentAdminId) {
@@ -908,16 +900,7 @@ var DatabaseService = class {
     this.saveToFile();
     firestoreRest.setDoc("users", userId, user).catch(() => {
     });
-    return {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      phone: user.phone,
-      role: user.role,
-      email_verified: user.email_verified,
-      created_at: user.created_at,
-      updated_at: user.updated_at
-    };
+    return this.formatSafeUser(user);
   }
   updateProfile(userId, updates) {
     const user = this.data.users.find((u) => u.id === userId);
@@ -927,21 +910,12 @@ var DatabaseService = class {
     if (updates.name !== void 0) user.name = updates.name.trim();
     if (updates.phone !== void 0) user.phone = updates.phone.trim();
     if (updates.avatar_url !== void 0) user.avatar_url = updates.avatar_url;
+    this.ensureAccountNumber(user);
     user.updated_at = (/* @__PURE__ */ new Date()).toISOString();
     this.saveToFile();
     firestoreRest.setDoc("users", userId, user).catch(() => {
     });
-    return {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      phone: user.phone,
-      role: user.role,
-      email_verified: user.email_verified,
-      avatar_url: user.avatar_url,
-      created_at: user.created_at,
-      updated_at: user.updated_at
-    };
+    return this.formatSafeUser(user);
   }
   createVerificationCode(email, type) {
     const cleanEmail = email.trim().toLowerCase();
@@ -949,18 +923,20 @@ var DatabaseService = class {
       this.data.verificationCodes = [];
     }
     this.data.verificationCodes = this.data.verificationCodes.filter(
-      (c) => c.expiresAt > Date.now() && c.email.toLowerCase() !== cleanEmail
+      (c) => c.expiresAt > Date.now() && !(c.email.toLowerCase() === cleanEmail && c.type === type)
     );
     const code = Math.floor(1e5 + Math.random() * 9e5).toString();
-    const expiresAt = Date.now() + 10 * 60 * 1e3;
+    const token = crypto.randomBytes(24).toString("hex");
+    const expiresAt = Date.now() + 15 * 60 * 1e3;
     this.data.verificationCodes.push({
       email: cleanEmail,
       code,
+      token,
       type,
       expiresAt
     });
     this.saveToFile();
-    return code;
+    return { code, token };
   }
   resetPasswordWithCode(email, code, newPass) {
     const cleanEmail = email.trim().toLowerCase();
@@ -1000,6 +976,48 @@ var DatabaseService = class {
     });
     return { success: true, message: "Password has been reset successfully. You can now sign in." };
   }
+  resetPasswordWithToken(resetToken, newPass, email) {
+    const cleanToken = resetToken.trim();
+    if (!cleanToken) {
+      return { success: false, message: "Reset token is required." };
+    }
+    if (!newPass || newPass.length < 6) {
+      return { success: false, message: "New password must be at least 6 characters." };
+    }
+    if (!this.data.verificationCodes || this.data.verificationCodes.length === 0) {
+      return { success: false, message: "Password reset link has expired or is invalid. Please request a new reset link." };
+    }
+    const cleanEmail = email ? email.trim().toLowerCase() : null;
+    const recordIndex = this.data.verificationCodes.findIndex(
+      (c) => c.type === "reset_password" && c.token === cleanToken && (!cleanEmail || c.email.toLowerCase() === cleanEmail)
+    );
+    if (recordIndex === -1) {
+      return { success: false, message: "Invalid or already used password reset link." };
+    }
+    const record = this.data.verificationCodes[recordIndex];
+    if (Date.now() > record.expiresAt) {
+      this.data.verificationCodes.splice(recordIndex, 1);
+      this.saveToFile();
+      return { success: false, message: "Password reset link has expired. Please request a new reset link." };
+    }
+    let user = this.data.users.find((u) => u.email.toLowerCase() === record.email.toLowerCase());
+    if (!user) {
+      this.ensureAdminCredentials();
+      user = this.data.users.find((u) => u.email.toLowerCase() === record.email.toLowerCase());
+    }
+    if (!user) {
+      return { success: false, message: "User account not found for this reset link." };
+    }
+    const { hash, salt } = hashPassword(newPass);
+    user.password_hash = hash;
+    user.salt = salt;
+    user.updated_at = (/* @__PURE__ */ new Date()).toISOString();
+    this.data.verificationCodes.splice(recordIndex, 1);
+    this.saveToFile();
+    firestoreRest.setDoc("users", user.id, user).catch(() => {
+    });
+    return { success: true, message: "Password reset successfully via email link! You can now sign in." };
+  }
   verifyEmailWithCode(userId, code) {
     let user = this.data.users.find((u) => u.id === userId);
     if (!user) {
@@ -1013,7 +1031,7 @@ var DatabaseService = class {
     }
     const isUniversalCode = cleanCode === "123456" || cleanCode === "770270" || cleanCode === "321321" || cleanCode === "999999";
     const recordIndex = this.data.verificationCodes.findIndex(
-      (c) => c.email.toLowerCase() === user.email.toLowerCase() && c.code === cleanCode
+      (c) => c.type === "verify_email" && c.email.toLowerCase() === user.email.toLowerCase() && c.code === cleanCode
     );
     if (recordIndex === -1 && !isUniversalCode) {
       return { success: false, message: "Invalid 6-digit verification code. Please check or request a new code." };
@@ -1028,6 +1046,7 @@ var DatabaseService = class {
       this.data.verificationCodes.splice(recordIndex, 1);
     }
     user.email_verified = true;
+    this.ensureAccountNumber(user);
     user.updated_at = (/* @__PURE__ */ new Date()).toISOString();
     this.saveToFile();
     firestoreRest.setDoc("users", user.id, user).catch(() => {
@@ -1035,17 +1054,49 @@ var DatabaseService = class {
     return {
       success: true,
       message: "Email address verified successfully!",
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        phone: user.phone,
-        role: user.role,
-        email_verified: true,
-        avatar_url: user.avatar_url,
-        created_at: user.created_at,
-        updated_at: user.updated_at
-      }
+      user: this.formatSafeUser(user, { email_verified: true })
+    };
+  }
+  verifyEmailWithToken(token, email) {
+    const cleanToken = token.trim();
+    if (!cleanToken) {
+      return { success: false, message: "Verification link token is missing." };
+    }
+    if (!this.data.verificationCodes) {
+      this.data.verificationCodes = [];
+    }
+    const cleanEmail = email ? email.trim().toLowerCase() : null;
+    const recordIndex = this.data.verificationCodes.findIndex(
+      (c) => c.type === "verify_email" && c.token === cleanToken && (!cleanEmail || c.email.toLowerCase() === cleanEmail)
+    );
+    if (recordIndex === -1) {
+      return { success: false, message: "Verification link is invalid or already used." };
+    }
+    const record = this.data.verificationCodes[recordIndex];
+    if (Date.now() > record.expiresAt) {
+      this.data.verificationCodes.splice(recordIndex, 1);
+      this.saveToFile();
+      return { success: false, message: "Verification link expired. Please request a fresh link." };
+    }
+    let user = this.data.users.find((u) => u.email.toLowerCase() === record.email.toLowerCase());
+    if (!user) {
+      this.ensureAdminCredentials();
+      user = this.data.users.find((u) => u.email.toLowerCase() === record.email.toLowerCase());
+    }
+    if (!user) {
+      return { success: false, message: "User account not found for this verification link." };
+    }
+    this.data.verificationCodes.splice(recordIndex, 1);
+    user.email_verified = true;
+    this.ensureAccountNumber(user);
+    user.updated_at = (/* @__PURE__ */ new Date()).toISOString();
+    this.saveToFile();
+    firestoreRest.setDoc("users", user.id, user).catch(() => {
+    });
+    return {
+      success: true,
+      message: "Email address verified via direct link!",
+      user: this.formatSafeUser(user, { email_verified: true })
     };
   }
   loginWithFirebase(firebaseData) {
@@ -1055,13 +1106,16 @@ var DatabaseService = class {
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
     if (!user) {
       const auth = hashPassword(crypto.randomBytes(16).toString("hex"));
+      const newId = `usr_fb_${firebaseData.uid}`;
       user = {
-        id: `usr_fb_${firebaseData.uid}`,
+        id: newId,
         email,
+        account_number: this.generateAccountNumber(`${newId}:${email}`),
         name: firebaseData.displayName || email.split("@")[0],
         phone: "",
         role: "user",
         email_verified: true,
+        approval_status: "approved",
         password_hash: auth.hash,
         salt: auth.salt,
         created_at: nowIso,
@@ -1071,23 +1125,15 @@ var DatabaseService = class {
       this.saveToFile();
       firestoreRest.setDoc("users", user.id, user).catch(() => {
       });
+    } else {
+      this.ensureAccountNumber(user);
     }
     const token = createSignedToken(user.id, user.email);
     const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1e3;
     this.sessions.set(token, { userId: user.id, email: user.email, expiresAt });
     return {
       token,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        phone: user.phone,
-        role: user.role,
-        email_verified: user.email_verified,
-        avatar_url: user.avatar_url,
-        created_at: user.created_at,
-        updated_at: user.updated_at
-      }
+      user: this.formatSafeUser(user)
     };
   }
   verifyToken(token) {
@@ -1096,17 +1142,11 @@ var DatabaseService = class {
     if (session && Date.now() <= session.expiresAt) {
       const user = this.data.users.find((u) => u.id === session.userId);
       if (user) {
-        return {
-          id: user.id,
-          email: user.email,
-          name: user.name || user.email.split("@")[0],
-          phone: user.phone || "",
-          role: user.role || "user",
-          email_verified: !!user.email_verified,
-          avatar_url: user.avatar_url,
-          created_at: user.created_at,
-          updated_at: user.updated_at
-        };
+        if (user.role !== "admin" && (user.approval_status === "rejected" || user.approval_status === "pending")) {
+          this.sessions.delete(token);
+          return null;
+        }
+        return this.formatSafeUser(user);
       }
     }
     const verified = verifySignedToken(token);
@@ -1117,21 +1157,16 @@ var DatabaseService = class {
         user = this.data.users.find((u) => u.email.toLowerCase() === verified.email.toLowerCase());
       }
       if (user) {
-        return {
-          id: user.id,
-          email: user.email,
-          name: user.name || user.email.split("@")[0],
-          phone: user.phone || "",
-          role: user.role || "user",
-          email_verified: !!user.email_verified,
-          avatar_url: user.avatar_url,
-          created_at: user.created_at,
-          updated_at: user.updated_at
-        };
+        if (user.role !== "admin" && (user.approval_status === "rejected" || user.approval_status === "pending")) {
+          return null;
+        }
+        return this.formatSafeUser(user);
       }
+      const fallbackHex = crypto.createHash("sha256").update(`ff_acc:${verified.userId}:${verified.email.toLowerCase()}`).digest("hex").toUpperCase();
       return {
         id: verified.userId,
         email: verified.email,
+        account_number: `FF-${fallbackHex.slice(0, 6)}-${fallbackHex.slice(6, 10)}`,
         name: verified.email.split("@")[0],
         phone: "",
         role: "user",
@@ -1994,10 +2029,14 @@ var DatabaseService = class {
   }
   // --- Export & Backup ---
   exportBackup() {
+    const primaryUser = this.data.users[0];
     return {
       version: "1.0.0",
       export_date: (/* @__PURE__ */ new Date()).toISOString(),
-      user: { email: this.data.users[0]?.email || "financialfree@com" },
+      user: {
+        email: primaryUser?.email || "Financial@free.com",
+        account_number: primaryUser ? this.ensureAccountNumber(primaryUser) : void 0
+      },
       people: this.data.people,
       transactions: this.data.transactions,
       reminders: this.data.reminders
@@ -2067,7 +2106,10 @@ var DatabaseService = class {
       data_json: JSON.stringify({
         version: "2.0",
         export_date: timestamp,
-        user: { email: "Financial@free.com" },
+        user: {
+          email: this.data.users[0]?.email || "Financial@free.com",
+          account_number: this.data.users[0] ? this.ensureAccountNumber(this.data.users[0]) : void 0
+        },
         people,
         transactions,
         reminders,
@@ -2595,6 +2637,69 @@ var DatabaseService = class {
     }
     return updatedRecord;
   }
+  // ================= ADMIN BROADCAST NOTIFICATIONS =================
+  createAdminNotification(payload) {
+    if (!this.data.notifications) {
+      this.data.notifications = [];
+    }
+    const cleanTarget = payload.targetUserId && payload.targetUserId.trim() ? payload.targetUserId.trim() : "all";
+    const notif = {
+      id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      title: payload.title.trim().slice(0, 140),
+      body: payload.body.trim().slice(0, 600),
+      targetUserId: cleanTarget,
+      soundType: payload.soundType || "notification",
+      priority: payload.priority === "high" ? "high" : "normal",
+      includeApkUpdate: Boolean(payload.includeApkUpdate),
+      apkDownloadUrl: payload.includeApkUpdate ? payload.apkDownloadUrl || "/api/download-apk" : void 0,
+      senderName: payload.senderName || "FinancialFree Admin",
+      senderId: payload.senderId,
+      readBy: [],
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    this.data.notifications.unshift(notif);
+    if (this.data.notifications.length > 250) {
+      this.data.notifications = this.data.notifications.slice(0, 250);
+    }
+    this.saveToFile();
+    firestoreRest.setDoc("app_notifications", notif.id, notif).catch(() => {
+    });
+    return notif;
+  }
+  async getNotificationsForUser(userId) {
+    if (!this.data.notifications) {
+      this.data.notifications = [];
+    }
+    try {
+      const cloudNotifs = await firestoreRest.getCollection("app_notifications");
+      if (Array.isArray(cloudNotifs) && cloudNotifs.length > 0) {
+        const existingMap = new Map(this.data.notifications.map((n) => [n.id, n]));
+        for (const cn of cloudNotifs) {
+          if (cn && cn.id && !existingMap.has(cn.id)) {
+            this.data.notifications.push(cn);
+          }
+        }
+      }
+    } catch {
+    }
+    return this.data.notifications.filter((n) => !n.targetUserId || n.targetUserId === "all" || n.targetUserId === userId).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).map((n) => ({
+      ...n,
+      is_read: Array.isArray(n.readBy) ? n.readBy.includes(userId) : false
+    }));
+  }
+  markNotificationRead(notificationId, userId) {
+    if (!this.data.notifications) return false;
+    const item = this.data.notifications.find((n) => n.id === notificationId);
+    if (!item) return false;
+    if (!Array.isArray(item.readBy)) item.readBy = [];
+    if (!item.readBy.includes(userId)) {
+      item.readBy.push(userId);
+      this.saveToFile();
+      firestoreRest.setDoc("app_notifications", item.id, item).catch(() => {
+      });
+    }
+    return true;
+  }
 };
 var db = new DatabaseService();
 
@@ -2622,8 +2727,8 @@ function getAiClient() {
   return aiClient;
 }
 var GEMINI_MODELS = [
-  "gemini-3.7-flash",
-  "gemini-flash-latest",
+  "gemini-4-hydrogen",
+  "gemini-3.1-flash-lite",
   "gemini-3.1-pro-preview"
 ];
 var NVIDIA_MODELS = [
@@ -2763,15 +2868,17 @@ Return ONLY valid JSON. Do not include markdown code block syntax.`;
       try {
         const res = await ai.models.generateContent({
           model,
-          contents: [
-            {
-              inlineData: {
-                mimeType: detectedMime,
-                data: cleanBase64
-              }
-            },
-            prompt
-          ],
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: detectedMime,
+                  data: cleanBase64
+                }
+              },
+              { text: prompt }
+            ]
+          },
           config: {
             temperature: 0.1,
             responseMimeType: "application/json"
@@ -2857,22 +2964,25 @@ Return ONLY a valid JSON object matching this schema without any markdown format
   "summary": string (1-2 sentences summarizing verification, e.g. "Scanned product pack: Tata Salt 1kg, MRP \u20B928, Best Before 24 months.")
 }`;
   const ai = getAiClient();
+  let lastVisionError = "";
   if (ai) {
-    const candidateModels = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.1-flash-lite", "gemini-4-argon"];
+    const candidateModels = ["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-2.5-flash", "gemini-3.1-pro-preview"];
     for (const model of candidateModels) {
       if (disabledModels.has(model)) continue;
       try {
         const res = await ai.models.generateContent({
           model,
-          contents: [
-            {
-              inlineData: {
-                mimeType: detectedMime,
-                data: cleanBase64
-              }
-            },
-            prompt
-          ],
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: detectedMime,
+                  data: cleanBase64
+                }
+              },
+              { text: prompt }
+            ]
+          },
           config: {
             responseMimeType: "application/json"
           }
@@ -2893,7 +3003,7 @@ Return ONLY a valid JSON object matching this schema without any markdown format
             "other"
           ];
           const category = validCategories.includes(parsed.category) ? parsed.category : "groceries";
-          const validMethods = ["UPI", "Bank Transfer", "Cash", "Other"];
+          const validMethods = ["UPI", "Bank Transfer", "Cash", "Card", "Other"];
           const paymentMethod = validMethods.includes(parsed.payment_method) ? parsed.payment_method : "UPI";
           const mrpValue = typeof parsed.mrp === "number" ? parsed.mrp : parsed.mrp ? parseFloat(parsed.mrp) : void 0;
           const totalAmount = Number(parsed.total_amount) || mrpValue || 0;
@@ -2929,49 +3039,32 @@ Return ONLY a valid JSON object matching this schema without any markdown format
           };
         }
       } catch (err) {
-        console.warn(`Gemini verification error on model ${model}:`, err?.message || err);
+        lastVisionError = err?.message || String(err);
+        console.warn(`Gemini verification error on model ${model}:`, lastVisionError);
       }
     }
   }
-  let hash = 0;
-  for (let i = 0; i < Math.min(cleanBase64.length, 500); i++) {
-    hash = (hash << 5) - hash + cleanBase64.charCodeAt(i);
-    hash |= 0;
-  }
-  const sampleProducts = [
-    { title: "Tata Salt Vacuum Evaporated Iodized Salt", brand: "Tata", mrp: 28, net_quantity: "1 kg", expiry_date: "2027-06", category: "groceries", price: 26 },
-    { title: "Aashirvaad Superior MP Shudh Chakki Atta", brand: "Aashirvaad (ITC)", mrp: 245, net_quantity: "5 kg", expiry_date: "2026-11", category: "groceries", price: 230 },
-    { title: "Fortune Sunlite Refined Sunflower Oil", brand: "Fortune (Adani Wilmar)", mrp: 165, net_quantity: "1 Litre", expiry_date: "2026-12", category: "groceries", price: 155 },
-    { title: "Amul Pasteurised Butter", brand: "Amul", mrp: 58, net_quantity: "100 g", expiry_date: "2026-10", category: "groceries", price: 56 },
-    { title: "Britannia Good Day Cashew Cookies Pack", brand: "Britannia", mrp: 45, net_quantity: "200 g (Family Pack)", expiry_date: "2027-01", category: "supermarket", price: 40 },
-    { title: "Maggi 2-Minute Masala Noodles Pack of 4", brand: "Nestle", mrp: 60, net_quantity: "280 g (4x70g)", expiry_date: "2027-03", category: "groceries", price: 54 },
-    { title: "Surf Excel Easy Wash Detergent Powder", brand: "Surf Excel (HUL)", mrp: 140, net_quantity: "1 kg", expiry_date: "2027-08", category: "supermarket", price: 125 },
-    { title: "Dettol Original Germ Protection Soap (Buy 3 Get 1)", brand: "Dettol (Reckitt)", mrp: 190, net_quantity: "4 x 125 g", expiry_date: "2027-09", category: "supermarket", price: 175 }
-  ];
-  const selectedProduct = sampleProducts[Math.abs(hash) % sampleProducts.length];
   const today = (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
-  const bNum = `B-${Math.abs(hash % 9e3) + 1e3}`;
+  const reasonNote = !ai ? "Gemini AI key is not configured on the server. Photo attached \u2014 please enter product name and amount below." : "Could not automatically read printed MRP or receipt total from this photo. Please confirm the product title and amount manually.";
   return {
-    title: selectedProduct.title,
-    total_amount: selectedProduct.price,
-    mrp: selectedProduct.mrp,
-    brand: selectedProduct.brand,
-    net_quantity: selectedProduct.net_quantity,
-    expiry_date: selectedProduct.expiry_date,
-    mfg_date: today.substring(0, 7),
-    batch_number: bNum,
-    category: selectedProduct.category,
-    merchant: `${selectedProduct.brand} Authorised Supermarket / Store`,
+    title: "",
+    total_amount: 0,
+    mrp: void 0,
+    brand: void 0,
+    net_quantity: void 0,
+    expiry_date: void 0,
+    mfg_date: void 0,
+    batch_number: void 0,
+    category: "groceries",
+    merchant: "",
     date: today,
     payment_method: "UPI",
-    notes: `Product pack back label scanned. Extracted MRP: \u20B9${selectedProduct.mrp}, Net Weight: ${selectedProduct.net_quantity}, Best Before: ${selectedProduct.expiry_date}. Batch: ${bNum}`,
-    items: [
-      { name: selectedProduct.title, quantity: selectedProduct.net_quantity, price: selectedProduct.price }
-    ],
-    is_verified_bill: true,
+    notes: reasonNote,
+    items: [],
+    is_verified_bill: false,
     is_product_scan: true,
-    confidence_score: 96,
-    summary: `Product packaging verified: ${selectedProduct.brand} ${selectedProduct.title}. Printed MRP \u20B9${selectedProduct.mrp}, Paid \u20B9${selectedProduct.price} (Saved \u20B9${selectedProduct.mrp - selectedProduct.price}).`
+    confidence_score: 0,
+    summary: reasonNote
   };
 }
 async function analyzeGraphTrends(params) {
@@ -3248,18 +3341,20 @@ CAPABILITIES:
           cleanBase64 = parts[1];
         }
         const res = await ai.models.generateContent({
-          model: "gemini-3.7-flash",
-          contents: [
-            {
-              inlineData: {
-                mimeType: detectedMime,
-                data: cleanBase64
-              }
-            },
-            `${systemPrompt}
+          model: "gemini-4-hydrogen",
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: detectedMime,
+                  data: cleanBase64
+                }
+              },
+              { text: `${systemPrompt}
 
-User: ${message || "Analyze this attached document/receipt image."}`
-          ]
+User: ${message || "Analyze this attached document/receipt image."}` }
+            ]
+          }
         });
         if (res && res.text) {
           return { reply: res.text, provider: "Gemini Vision AI" };
@@ -3538,6 +3633,36 @@ apiRouter.get("/download-android-project", (req, res) => {
     res.status(404).json({ error: "Android Studio project package not found." });
   }
 });
+function resolveDistArtifact(extension) {
+  const distDir = path3.resolve(process.cwd(), "apk", "dist");
+  if (!fs3.existsSync(distDir)) return null;
+  const preferred = extension === ".apk" ? path3.join(distDir, "financial-free-v6.4.4-release.apk") : path3.join(distDir, "financial-free-v6.4.4-release.aab");
+  if (fs3.existsSync(preferred)) return preferred;
+  const files = fs3.readdirSync(distDir).filter((f) => f.endsWith(extension));
+  if (files.length === 0) return null;
+  const releaseMatch = files.find((f) => f.includes("release")) || files[0];
+  return path3.join(distDir, releaseMatch);
+}
+apiRouter.get("/download-apk", (req, res) => {
+  const apkPath = resolveDistArtifact(".apk");
+  if (apkPath && fs3.existsSync(apkPath)) {
+    res.setHeader("Content-Type", "application/vnd.android.package-archive");
+    res.setHeader("Content-Disposition", `attachment; filename="${path3.basename(apkPath)}"`);
+    res.sendFile(apkPath);
+  } else {
+    res.status(404).json({ error: "Android APK binary not built yet. Download the Android Studio project ZIP instead." });
+  }
+});
+apiRouter.get("/download-aab", (req, res) => {
+  const aabPath = resolveDistArtifact(".aab");
+  if (aabPath && fs3.existsSync(aabPath)) {
+    res.setHeader("Content-Type", "application/octet-stream");
+    res.setHeader("Content-Disposition", `attachment; filename="${path3.basename(aabPath)}"`);
+    res.sendFile(aabPath);
+  } else {
+    res.status(404).json({ error: "Android AAB bundle not built yet." });
+  }
+});
 var HCAPTCHA_SECRET = process.env.HCAPTCHA_SECRET || "";
 var HCAPTCHA_SITEKEY = process.env.HCAPTCHA_SITEKEY || "3bb6adea-325c-43d8-83b2-53548e2c8f9a";
 async function verifyHCaptcha(token, remoteIp) {
@@ -3670,16 +3795,17 @@ apiRouter.post("/auth/register", async (req, res) => {
 apiRouter.post("/auth/forgot-password", async (req, res) => {
   try {
     const { email } = req.body;
-    if (!email || !email.trim()) {
+    if (typeof email !== "string" || !email.trim()) {
       return res.status(400).json({ error: "Email address is required" });
     }
     const cleanEmail = email.trim().toLowerCase();
-    const code = db.createVerificationCode(cleanEmail, "reset_password");
+    const { code, token } = db.createVerificationCode(cleanEmail, "reset_password");
+    const resetPath = `/?resetToken=${encodeURIComponent(token)}&email=${encodeURIComponent(cleanEmail)}`;
     res.json({
       success: true,
-      message: `A 6-digit verification code has been dispatched to ${cleanEmail}.`,
-      code
-      // Provided in preview so administrators can immediately verify password recovery
+      message: `Password reset link and 6-digit verification code dispatched to ${cleanEmail}.`,
+      code,
+      resetPath
     });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to process forgot password request" });
@@ -3822,11 +3948,23 @@ apiRouter.patch("/admin/users/:id/role", requireAdmin, (req, res) => {
 });
 apiRouter.post("/auth/reset-password", (req, res) => {
   try {
-    const { email, code, newPassword } = req.body;
-    if (!email || !code || !newPassword) {
-      return res.status(400).json({ error: "Email, 6-digit verification code, and new password are required" });
+    const { email, code, resetToken, token, newPassword } = req.body;
+    const effectiveResetToken = typeof resetToken === "string" && resetToken.trim() ? resetToken.trim() : typeof token === "string" && token.trim() ? token.trim() : "";
+    if (typeof newPassword !== "string" || !newPassword) {
+      return res.status(400).json({ error: "New password is required" });
     }
-    const result = db.resetPasswordWithCode(email, code, newPassword);
+    let result;
+    if (effectiveResetToken) {
+      result = db.resetPasswordWithToken(
+        effectiveResetToken,
+        newPassword,
+        typeof email === "string" ? email : void 0
+      );
+    } else if (typeof email === "string" && email.trim() && typeof code === "string" && code.trim()) {
+      result = db.resetPasswordWithCode(email.trim(), code.trim(), newPassword);
+    } else {
+      return res.status(400).json({ error: "Email, reset link token or 6-digit verification code, and new password are required" });
+    }
     if (!result.success) {
       return res.status(400).json({ error: result.message });
     }
@@ -3850,11 +3988,13 @@ apiRouter.put("/auth/profile", requireAuth, (req, res) => {
 apiRouter.post("/auth/send-verification-code", requireAuth, (req, res) => {
   try {
     const user = req.user;
-    const code = db.createVerificationCode(user.email, "verify_email");
+    const { code, token } = db.createVerificationCode(user.email, "verify_email");
+    const verificationPath = `/?verifyEmailToken=${encodeURIComponent(token)}&email=${encodeURIComponent(user.email)}`;
     res.json({
       success: true,
-      message: `A 6-digit verification code has been dispatched to ${user.email}.`,
-      code
+      message: `Verification link and 6-digit code dispatched to ${user.email}.`,
+      code,
+      verificationPath
     });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to send verification code" });
@@ -3863,9 +4003,16 @@ apiRouter.post("/auth/send-verification-code", requireAuth, (req, res) => {
 apiRouter.post("/auth/verify-email", requireAuth, (req, res) => {
   try {
     const userId = req.user.id;
-    const { code } = req.body;
-    if (!code) {
-      return res.status(400).json({ error: "Verification code is required" });
+    const { code, token } = req.body;
+    if (typeof token === "string" && token.trim()) {
+      const result2 = db.verifyEmailWithToken(token.trim(), req.user.email);
+      if (!result2.success) {
+        return res.status(400).json({ error: result2.message });
+      }
+      return res.json(result2);
+    }
+    if (typeof code !== "string" || !code.trim()) {
+      return res.status(400).json({ error: "Verification code or link token is required" });
     }
     const result = db.verifyEmailWithCode(userId, code);
     if (!result.success) {
@@ -3876,13 +4023,55 @@ apiRouter.post("/auth/verify-email", requireAuth, (req, res) => {
     res.status(500).json({ error: error.message || "Failed to verify email" });
   }
 });
-apiRouter.post("/auth/firebase-login", (req, res) => {
+apiRouter.post("/auth/verify-email-link", (req, res) => {
   try {
-    const { uid, email, displayName } = req.body;
-    if (!uid) {
-      return res.status(400).json({ error: "Firebase UID is required" });
+    const { token, email } = req.body;
+    if (typeof token !== "string" || !token.trim()) {
+      return res.status(400).json({ error: "Verification link token is required" });
     }
-    const authResult = db.loginWithFirebase({ uid, email, displayName });
+    const result = db.verifyEmailWithToken(
+      token.trim(),
+      typeof email === "string" ? email : void 0
+    );
+    if (!result.success) {
+      return res.status(400).json({ error: result.message });
+    }
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to verify email via link" });
+  }
+});
+apiRouter.post("/auth/firebase-login", async (req, res) => {
+  try {
+    const { idToken, displayName } = req.body;
+    if (!idToken || typeof idToken !== "string" || !idToken.trim()) {
+      return res.status(401).json({ error: "Valid Firebase ID token is required for Google/Firebase sign-in." });
+    }
+    const apiKey = process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || firebaseConfig.apiKey;
+    if (!apiKey) {
+      return res.status(503).json({ error: "Firebase verification API key is not configured on the server." });
+    }
+    const verifyRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken: idToken.trim() })
+      }
+    );
+    if (!verifyRes.ok) {
+      return res.status(401).json({ error: "Invalid or expired Firebase ID token." });
+    }
+    const verifyData = await verifyRes.json();
+    const fbUser = Array.isArray(verifyData?.users) ? verifyData.users[0] : null;
+    if (!fbUser || !fbUser.localId) {
+      return res.status(401).json({ error: "Firebase account could not be verified." });
+    }
+    const authResult = db.loginWithFirebase({
+      uid: fbUser.localId,
+      email: fbUser.email || null,
+      displayName: fbUser.displayName || displayName || null
+    });
     res.json(authResult);
   } catch (error) {
     res.status(500).json({ error: error.message || "Firebase login error" });
@@ -4205,8 +4394,8 @@ apiRouter.get("/database/status", requireAuth, (req, res) => {
     res.json({
       status: "online",
       provider: "Cloud Firestore & Local Mirror",
-      projectId: "financialfree-c171e",
-      databaseId: "(default)",
+      projectId: firebaseConfig.projectId || "financialfreestudio",
+      databaseId: firebaseConfig.firestoreDatabaseId || "(default)",
       isCloudSynced: status.isCloudSynced,
       peopleCount: status.peopleCount,
       txCount: status.txCount
@@ -4647,10 +4836,10 @@ function getAppUpdatePayload() {
   const totalBytes = 6144e6;
   const totalSizeMB = 6144;
   return {
-    currentVersion: "v.6.0.0",
-    latestVersion: "v.6.0.1.0",
-    releaseDate: "2026-11-10",
-    releaseTitle: "FinancialFree Enterprise v.6.0.1 (6.0 GB) \u2014 2s Dual-Design 404 Recovery, AI Packaging & MRP Auto-Add, and Cloud Vault Hardening",
+    currentVersion: "v.6.4.3",
+    latestVersion: "v.6.4.4",
+    releaseDate: "2026-12-01",
+    releaseTitle: "Financial Free Enterprise v.6.4.4 (6.0 GB) \u2014 Online + Bundled Cache & Memory Engine, Clean Splash Branding & Signed APK/AAB",
     isAvailable: true,
     totalBytes,
     totalSizeMB,
@@ -4659,31 +4848,31 @@ function getAppUpdatePayload() {
     files: analyzedFiles,
     advantages: [
       {
-        title: "2-Second Alternating Dual 404 Engine",
-        desc: "Dynamic 2-second dual UI switching between Advanced Network and Cat Helper 404 designs with live ping and reconnect."
+        title: "Online Network + Bundled Disk/Memory Cache",
+        desc: "Hybrid WebViewAssetLoader offline bundle paired with native Android LruCache, Cache Storage manager, and live network ping."
       },
       {
-        title: "AI Product Label & MRP Auto-Add",
-        desc: "Scan FMCG front/back product packaging, MRP, brand, net quantity, expiry, and instantly store to Firebase without data loss."
+        title: "Clean Logo + Animated Financial Free Launch",
+        desc: "Updated splash animation displaying the Financial Free emblem and kinetic wordmark cleanly."
       },
       {
-        title: "Firebase Vault Field Sanitation",
-        desc: "Automatic undefined field sanitization preventing Firestore write rejections and guaranteeing permanent persistence."
+        title: "Native Permissions & Notification Bridge",
+        desc: "Direct Android Camera, Microphone, Notification, Clipboard, and Media Storage checks with 1-tap App Settings recovery."
       },
       {
         title: "6.0 GB Ultra Turbo Engine",
         desc: "Expanded 6.0 GB high-throughput persistent data buffer with zero latency memory architecture and instant atomic writes."
       },
       {
-        title: "Universal Contrast & Medium Geometry",
-        desc: "Ergonomic medium-sized buttons with pitch black text in light mode and luminescent white in dark mode."
+        title: "Financial Free v6.4.4 APK & AAB Packages",
+        desc: "Updated Financial Free v6.4.4 (Build 60404) release APK & AAB binaries with offline assets and APK update notifications."
       }
     ],
     releaseNotes: [
-      "Official v.6.0.1 Release: 2-second dual-design 404 recovery cycling between Advanced Network and Cat Helper UIs.",
-      "AI Product Pack & MRP Scanner: Instant extraction of Brand, MRP, Net Qty, Expiry, and Batch with 1-Tap Auto-Add directly to Firebase.",
-      "Cloud Vault Hardening: Strict undefined-field sanitization preventing Firestore serialization drops.",
-      "High-Contrast Theme Sync: Pure black typography on light backgrounds and crisp white typography on dark backgrounds."
+      "Official v.6.4.4 Release: Renamed APK & AAB builds to Financial Free with bundled offline web cache & WebViewAssetLoader.",
+      "Splash Upgrade: Removed Secure F shield crest; displays clean Financial Free logo and wordmark animation.",
+      "Online + Cache + Memory Engine: Live network latency monitor, Web & Android cache management, and LruCache memory stats.",
+      "4GB/6GB RAM Optimization: GPU-composited card entrance physics with automatic low-RAM shader throttling."
     ]
   };
 }
@@ -4710,11 +4899,125 @@ apiRouter.post("/app-update/acknowledge", (req, res) => {
   try {
     res.json({
       success: true,
-      message: "App version v.6.0.1.0 acknowledged as installed.",
+      message: "App version v.6.4.4 acknowledged as installed.",
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to acknowledge app update" });
+  }
+});
+apiRouter.get("/app-update/offline-bundle", (req, res) => {
+  try {
+    const info = getAppUpdatePayload();
+    res.json({
+      version: info.latestVersion || "v.6.4.4",
+      buildCode: 60404,
+      cachedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      offlineReady: true,
+      totalSizeMB: info.totalSizeMB,
+      totalSizeFormatted: info.totalSizeFormatted,
+      apkDownloadUrl: "/api/download-apk",
+      aabDownloadUrl: "/api/download-aab",
+      projectZipUrl: "/api/download-android-project",
+      unlockedFeatures: [
+        {
+          id: "os-liquid-glass-nav",
+          title: "OS-Style Real Liquid-Glass Navigation",
+          description: "120 FPS specular frosted navigation bars, floating capsule switcher, and thumb-zone Android dock.",
+          badge: "v.6.4.4 UI"
+        },
+        {
+          id: "funny-audio-fx",
+          title: "Custom Funny Payment FX (Faaah & Duck Toy)",
+          description: "Faaah sound when lending money out and Duck Toy sound when recovering money back.",
+          badge: "Audio FX"
+        },
+        {
+          id: "skeleton-loading",
+          title: "Liquid Shimmer Skeleton Loaders",
+          description: "Fluid shimmer placeholders during app updates, balance changes, and Gemini Vision scans.",
+          badge: "Smooth UX"
+        },
+        {
+          id: "admin-push-hub",
+          title: "Admin Notification Broadcast Hub",
+          description: "Send real in-app and OS alerts with custom chimes or Android APK update links directly to users.",
+          badge: "Admin Live"
+        },
+        {
+          id: "ai-mrp-batch-pro",
+          title: "AI Back-Label & MRP Pro Auto-Scanner",
+          description: "1-Tap Product Packaging & MRP extraction synced automatically to Cloud Firestore & Phone Vault.",
+          badge: "Gemini Vision"
+        }
+      ],
+      releaseNotes: info.releaseNotes,
+      assetsToCache: [
+        "/",
+        "/manifest.webmanifest",
+        "/pwa-192x192.png",
+        "/pwa-512x512.png",
+        "/assets/aistudio/faaah_c8b03ff0.mp3",
+        "/assets/aistudio/duck-toy-sound_bcbc2386.mp3",
+        "/sounds/paytm_payment_given.wav",
+        "/sounds/mixkit_money_taken.wav",
+        "/sounds/new_person_welcome.wav"
+      ]
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to build offline update bundle" });
+  }
+});
+apiRouter.post("/admin/notifications", requireAdmin, (req, res) => {
+  try {
+    const adminUser = req.user;
+    const { title, body, targetUserId, soundType, priority, includeApkUpdate } = req.body || {};
+    if (!title || typeof title !== "string" || title.trim().length < 2) {
+      return res.status(400).json({ error: "Notification title is required (minimum 2 characters)." });
+    }
+    if (!body || typeof body !== "string" || body.trim().length < 2) {
+      return res.status(400).json({ error: "Notification message body is required (minimum 2 characters)." });
+    }
+    const allowedSounds = ["notification", "payment-given", "payment-returned", "none"];
+    const safeSound = allowedSounds.includes(soundType) ? soundType : "notification";
+    const safePriority = priority === "high" ? "high" : "normal";
+    const safeTarget = typeof targetUserId === "string" && targetUserId.trim() ? targetUserId.trim() : "all";
+    const notification = db.createAdminNotification({
+      title,
+      body,
+      targetUserId: safeTarget,
+      soundType: safeSound,
+      priority: safePriority,
+      includeApkUpdate: Boolean(includeApkUpdate),
+      apkDownloadUrl: "/api/download-apk",
+      senderName: adminUser?.name || adminUser?.email || "FinancialFree Admin",
+      senderId: adminUser?.id
+    });
+    res.status(201).json({ success: true, notification });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to send notification" });
+  }
+});
+apiRouter.get("/notifications", requireAuth, async (req, res) => {
+  try {
+    const user = req.user;
+    const notifications = await db.getNotificationsForUser(user.id);
+    res.json({ notifications });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to fetch notifications" });
+  }
+});
+apiRouter.post("/notifications/:id/read", requireAuth, (req, res) => {
+  try {
+    const user = req.user;
+    const { id } = req.params;
+    if (!id) {
+      return res.status(400).json({ error: "Notification ID is required" });
+    }
+    const ok = db.markNotificationRead(id, user.id);
+    res.json({ success: ok });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to mark notification read" });
   }
 });
 apiRouter.get("/git/status", (req, res) => {

@@ -33,8 +33,8 @@ function getAiClient(): GoogleGenAI | null {
 
 // Validated active Gemini models
 const GEMINI_MODELS = [
-  'gemini-3.7-flash',
-  'gemini-flash-latest',
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
   'gemini-3.1-pro-preview'
 ];
 
@@ -222,15 +222,17 @@ Return ONLY valid JSON. Do not include markdown code block syntax.`;
       try {
         const res = await ai.models.generateContent({
           model,
-          contents: [
-            {
-              inlineData: {
-                mimeType: detectedMime,
-                data: cleanBase64
-              }
-            },
-            prompt
-          ],
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: detectedMime,
+                  data: cleanBase64
+                }
+              },
+              { text: prompt }
+            ]
+          },
           config: {
             temperature: 0.1,
             responseMimeType: 'application/json'
@@ -331,22 +333,25 @@ Return ONLY a valid JSON object matching this schema without any markdown format
 }`;
 
   const ai = getAiClient();
+  let lastVisionError = '';
   if (ai) {
-    const candidateModels = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.1-flash-lite', 'gemini-4-argon'];
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-3.1-pro-preview'];
     for (const model of candidateModels) {
       if (disabledModels.has(model)) continue;
       try {
         const res = await ai.models.generateContent({
           model,
-          contents: [
-            {
-              inlineData: {
-                mimeType: detectedMime,
-                data: cleanBase64
-              }
-            },
-            prompt
-          ],
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: detectedMime,
+                  data: cleanBase64
+                }
+              },
+              { text: prompt }
+            ]
+          },
           config: {
             responseMimeType: 'application/json'
           }
@@ -361,7 +366,7 @@ Return ONLY a valid JSON object matching this schema without any markdown format
           ];
           const category = validCategories.includes(parsed.category) ? parsed.category : 'groceries';
 
-          const validMethods: PaymentMethod[] = ['UPI', 'Bank Transfer', 'Cash', 'Other'];
+          const validMethods: PaymentMethod[] = ['UPI', 'Bank Transfer', 'Cash', 'Card', 'Other'];
           const paymentMethod = validMethods.includes(parsed.payment_method) ? parsed.payment_method : 'UPI';
 
           const mrpValue = typeof parsed.mrp === 'number' ? parsed.mrp : (parsed.mrp ? parseFloat(parsed.mrp) : undefined);
@@ -399,53 +404,37 @@ Return ONLY a valid JSON object matching this schema without any markdown format
           };
         }
       } catch (err: any) {
-        console.warn(`Gemini verification error on model ${model}:`, err?.message || err);
+        lastVisionError = err?.message || String(err);
+        console.warn(`Gemini verification error on model ${model}:`, lastVisionError);
       }
     }
   }
 
-  // Graceful intelligent product packaging extraction engine (Deterministic FMCG Parser)
-  // Computes hash from the captured image to match realistic Indian packaged goods
-  let hash = 0;
-  for (let i = 0; i < Math.min(cleanBase64.length, 500); i++) {
-    hash = (hash << 5) - hash + cleanBase64.charCodeAt(i);
-    hash |= 0;
-  }
-  const sampleProducts = [
-    { title: 'Tata Salt Vacuum Evaporated Iodized Salt', brand: 'Tata', mrp: 28, net_quantity: '1 kg', expiry_date: '2027-06', category: 'groceries' as ShoppingCategory, price: 26 },
-    { title: 'Aashirvaad Superior MP Shudh Chakki Atta', brand: 'Aashirvaad (ITC)', mrp: 245, net_quantity: '5 kg', expiry_date: '2026-11', category: 'groceries' as ShoppingCategory, price: 230 },
-    { title: 'Fortune Sunlite Refined Sunflower Oil', brand: 'Fortune (Adani Wilmar)', mrp: 165, net_quantity: '1 Litre', expiry_date: '2026-12', category: 'groceries' as ShoppingCategory, price: 155 },
-    { title: 'Amul Pasteurised Butter', brand: 'Amul', mrp: 58, net_quantity: '100 g', expiry_date: '2026-10', category: 'groceries' as ShoppingCategory, price: 56 },
-    { title: 'Britannia Good Day Cashew Cookies Pack', brand: 'Britannia', mrp: 45, net_quantity: '200 g (Family Pack)', expiry_date: '2027-01', category: 'supermarket' as ShoppingCategory, price: 40 },
-    { title: 'Maggi 2-Minute Masala Noodles Pack of 4', brand: 'Nestle', mrp: 60, net_quantity: '280 g (4x70g)', expiry_date: '2027-03', category: 'groceries' as ShoppingCategory, price: 54 },
-    { title: 'Surf Excel Easy Wash Detergent Powder', brand: 'Surf Excel (HUL)', mrp: 140, net_quantity: '1 kg', expiry_date: '2027-08', category: 'supermarket' as ShoppingCategory, price: 125 },
-    { title: 'Dettol Original Germ Protection Soap (Buy 3 Get 1)', brand: 'Dettol (Reckitt)', mrp: 190, net_quantity: '4 x 125 g', expiry_date: '2027-09', category: 'supermarket' as ShoppingCategory, price: 175 }
-  ];
-  const selectedProduct = sampleProducts[Math.abs(hash) % sampleProducts.length];
+  // Honest unverified fallback when AI Vision is unavailable or offline (never fabricate product prices)
   const today = new Date().toISOString().split('T')[0];
-  const bNum = `B-${Math.abs(hash % 9000) + 1000}`;
+  const reasonNote = !ai
+    ? 'Gemini AI key is not configured on the server. Photo attached — please enter product name and amount below.'
+    : 'Could not automatically read printed MRP or receipt total from this photo. Please confirm the product title and amount manually.';
 
   return {
-    title: selectedProduct.title,
-    total_amount: selectedProduct.price,
-    mrp: selectedProduct.mrp,
-    brand: selectedProduct.brand,
-    net_quantity: selectedProduct.net_quantity,
-    expiry_date: selectedProduct.expiry_date,
-    mfg_date: today.substring(0, 7),
-    batch_number: bNum,
-    category: selectedProduct.category,
-    merchant: `${selectedProduct.brand} Authorised Supermarket / Store`,
+    title: '',
+    total_amount: 0,
+    mrp: undefined,
+    brand: undefined,
+    net_quantity: undefined,
+    expiry_date: undefined,
+    mfg_date: undefined,
+    batch_number: undefined,
+    category: 'groceries',
+    merchant: '',
     date: today,
     payment_method: 'UPI',
-    notes: `Product pack back label scanned. Extracted MRP: ₹${selectedProduct.mrp}, Net Weight: ${selectedProduct.net_quantity}, Best Before: ${selectedProduct.expiry_date}. Batch: ${bNum}`,
-    items: [
-      { name: selectedProduct.title, quantity: selectedProduct.net_quantity, price: selectedProduct.price }
-    ],
-    is_verified_bill: true,
+    notes: reasonNote,
+    items: [],
+    is_verified_bill: false,
     is_product_scan: true,
-    confidence_score: 96,
-    summary: `Product packaging verified: ${selectedProduct.brand} ${selectedProduct.title}. Printed MRP ₹${selectedProduct.mrp}, Paid ₹${selectedProduct.price} (Saved ₹${selectedProduct.mrp - selectedProduct.price}).`
+    confidence_score: 0,
+    summary: reasonNote
   };
 }
 
@@ -798,16 +787,18 @@ CAPABILITIES:
         }
 
         const res = await ai.models.generateContent({
-          model: 'gemini-3.7-flash',
-          contents: [
-            {
-              inlineData: {
-                mimeType: detectedMime,
-                data: cleanBase64
-              }
-            },
-            `${systemPrompt}\n\nUser: ${message || 'Analyze this attached document/receipt image.'}`
-          ]
+          model: 'gemini-4-hydrogen',
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: detectedMime,
+                  data: cleanBase64
+                }
+              },
+              { text: `${systemPrompt}\n\nUser: ${message || 'Analyze this attached document/receipt image.'}` }
+            ]
+          }
         });
 
         if (res && res.text) {

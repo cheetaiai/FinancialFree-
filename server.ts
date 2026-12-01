@@ -1,4 +1,5 @@
 import path from 'path';
+import express from 'express';
 import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
 import app from './server/app';
@@ -34,7 +35,6 @@ function expressStaticFallback(distPath: string) {
     if (req.path.startsWith('/api')) {
       return res.status(404).json({ error: `API route ${req.method} ${req.path} not found` });
     }
-    const express = require('express');
     express.static(distPath)(req, res, () => {
       res.sendFile(path.join(distPath, 'index.html'));
     });

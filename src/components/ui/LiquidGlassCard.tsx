@@ -1,5 +1,6 @@
 import React from 'react';
 import { motion, HTMLMotionProps } from 'motion/react';
+import { usePerformance } from '../../context/PerformanceContext';
 
 interface LiquidGlassCardProps extends HTMLMotionProps<'div'> {
   variant?: 'primary' | 'secondary' | 'floating';
@@ -18,6 +19,8 @@ export const LiquidGlassCard: React.FC<LiquidGlassCardProps> = ({
   style,
   ...props
 }) => {
+  const { isBatterySaverActive } = usePerformance();
+
   const variantClass = {
     primary: 'liquid-glass-primary',
     secondary: 'liquid-glass-secondary',
@@ -28,7 +31,16 @@ export const LiquidGlassCard: React.FC<LiquidGlassCardProps> = ({
 
   return (
     <motion.div
-      whileHover={hoverEffect ? { y: -2, transition: { duration: 0.2 } } : undefined}
+      initial={isBatterySaverActive ? false : { opacity: 0, y: 8 }}
+      animate={isBatterySaverActive ? undefined : { opacity: 1, y: 0 }}
+      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+      whileHover={
+        hoverEffect && !isBatterySaverActive
+          ? { y: -3, scale: 1.005, transition: { type: 'spring', stiffness: 420, damping: 26 } }
+          : hoverEffect
+          ? { y: -1, transition: { duration: 0.15 } }
+          : undefined
+      }
       style={{ ...glowStyle, ...(typeof style === 'object' ? style : {}) }}
       className={`relative rounded-3xl p-4 sm:p-5 md:p-6 transition-all duration-300 liquid-glass-specular ${variantClass} ${className}`}
       {...props}

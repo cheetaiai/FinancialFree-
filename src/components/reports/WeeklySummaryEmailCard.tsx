@@ -182,17 +182,6 @@ export const WeeklySummaryEmailCard: React.FC = () => {
           >
             Preview Email
           </LiquidButton>
-
-          <LiquidButton
-            variant="primary"
-            size="sm"
-            onClick={handleSendEmailReport}
-            disabled={isSending || isLoading}
-            icon={<Send size={14} />}
-            className="text-xs font-black bg-gradient-to-r from-blue-600 via-indigo-600 to-teal-500 shadow-md shadow-blue-500/20"
-          >
-            {isSending ? 'Sending...' : 'Trigger Email Report'}
-          </LiquidButton>
         </div>
       </div>
 

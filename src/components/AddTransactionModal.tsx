@@ -13,6 +13,7 @@ import { ArrowUpRight, ArrowDownLeft, AlertCircle, Sparkles, Camera, Image as Im
 import { CameraCaptureModal } from './camera/CameraCaptureModal';
 import { PaymentAnimationModal, PaymentAnimationData } from './ui/PaymentAnimationModal';
 import { PersonLedgerCard } from './ui/PersonLedgerCard';
+import { notifyPaymentEvent } from '../lib/notifications';
 
 interface AddTransactionModalProps {
   isOpen: boolean;
@@ -377,6 +378,12 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
           notes: notes.trim()
         });
         setIsPaymentAnimOpen(true);
+        notifyPaymentEvent({
+          type,
+          amount: numAmount,
+          personName: selectedPerson?.full_name || 'Contact',
+          silentAudio: true // PaymentAnimationModal plays the real Paytm/Mixkit chime
+        }).catch(() => {});
       }
     } catch (err: any) {
       const errText = err.message || 'Unable to save transaction. Please try again.';

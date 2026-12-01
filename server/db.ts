@@ -1,12 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { Person, Transaction, Reminder, User, DashboardSummary, MonthlyAnalytics, YearlyAnalytics, FinancialYearAnalytics, BackupData } from '../src/types';
+import { Person, Transaction, Reminder, User, DashboardSummary, MonthlyAnalytics, YearlyAnalytics, FinancialYearAnalytics, BackupData, AdminNotification } from '../src/types';
 import { firestoreRest } from './firestore';
 
 export interface UserRecord {
   id: string;
   email: string;
+  account_number?: string;
   name?: string;
   phone?: string;
   role?: 'admin' | 'user';
@@ -22,6 +23,7 @@ export interface UserRecord {
 export interface VerificationCodeRecord {
   email: string;
   code: string;
+  token?: string;
   type: 'reset_password' | 'verify_email';
   expiresAt: number;
 }
@@ -57,6 +59,7 @@ interface DatabaseSchema {
   reminders: Reminder[];
   shopping_spends?: any[];
   public_shares?: PublicShareRecord[];
+  notifications?: AdminNotification[];
 }
 
 function getDatabaseFilePaths(): Array<{ dir: string; file: string }> {
@@ -150,7 +153,8 @@ class DatabaseService {
     transactions: [],
     reminders: [],
     shopping_spends: [],
-    public_shares: []
+    public_shares: [],
+    notifications: []
   };
 
   private sessions: Map<string, { userId: string; email: string; expiresAt: number }> = new Map();
@@ -182,11 +186,13 @@ class DatabaseService {
             if (parsed && (Array.isArray(parsed.people) || Array.isArray(parsed.transactions) || Array.isArray(parsed.users))) {
               this.data = {
                 users: Array.isArray(parsed.users) ? parsed.users : [],
+                verificationCodes: Array.isArray(parsed.verificationCodes) ? parsed.verificationCodes : [],
                 people: Array.isArray(parsed.people) ? parsed.people : [],
                 transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
                 reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
                 shopping_spends: Array.isArray(parsed.shopping_spends) ? parsed.shopping_spends : [],
-                public_shares: Array.isArray(parsed.public_shares) ? parsed.public_shares : []
+                public_shares: Array.isArray(parsed.public_shares) ? parsed.public_shares : [],
+                notifications: Array.isArray(parsed.notifications) ? parsed.notifications : []
               };
               break;
             }
@@ -412,6 +418,45 @@ class DatabaseService {
     this.scheduleAutomatedBackup();
   }
 
+  private generateAccountNumber(seed?: string): string {
+    const hash = crypto
+      .createHash('sha256')
+      .update(`${seed || ''}:${Date.now()}:${crypto.randomBytes(6).toString('hex')}`)
+      .digest('hex')
+      .toUpperCase();
+    return `FF-${hash.slice(0, 6)}-${hash.slice(6, 10)}`;
+  }
+
+  private ensureAccountNumber(user: UserRecord): string {
+    if (!user.account_number || !/^FF-[A-Z0-9]{6}-[A-Z0-9]{4}$/.test(user.account_number)) {
+      const deterministicHex = crypto
+        .createHash('sha256')
+        .update(`ff_acc:${user.id}:${user.email.toLowerCase()}`)
+        .digest('hex')
+        .toUpperCase();
+      user.account_number = `FF-${deterministicHex.slice(0, 6)}-${deterministicHex.slice(6, 10)}`;
+    }
+    return user.account_number;
+  }
+
+  private formatSafeUser(user: UserRecord, overrides?: Partial<User>): User {
+    const accountNumber = this.ensureAccountNumber(user);
+    return {
+      id: user.id,
+      email: user.email,
+      account_number: accountNumber,
+      name: user.name || user.email.split('@')[0],
+      phone: user.phone || '',
+      role: user.role || 'user',
+      email_verified: !!user.email_verified,
+      approval_status: user.approval_status || 'approved',
+      avatar_url: user.avatar_url,
+      created_at: user.created_at,
+      updated_at: user.updated_at,
+      ...overrides
+    };
+  }
+
   private ensureAdminCredentials() {
     const auth = hashPassword('FinancialFree@321');
     const adminDefs = [
@@ -444,6 +489,9 @@ class DatabaseService {
       }
     ];
 
+    let modified = false;
+    const updatedUsers: UserRecord[] = [];
+
     for (const def of adminDefs) {
       const existingUser = this.data.users.find(u => 
         u.id === def.id || 
@@ -451,17 +499,28 @@ class DatabaseService {
       );
 
       if (existingUser) {
-        existingUser.email = def.email;
-        if (!existingUser.name) existingUser.name = def.name;
-        if (!existingUser.phone) existingUser.phone = def.phone;
-        existingUser.role = 'admin';
-        existingUser.email_verified = true;
-        existingUser.approval_status = 'approved';
-        existingUser.password_hash = auth.hash;
-        existingUser.salt = auth.salt;
-        existingUser.updated_at = new Date().toISOString();
+        let userChanged = false;
+        if (existingUser.email !== def.email) { existingUser.email = def.email; userChanged = true; }
+        if (!existingUser.name) { existingUser.name = def.name; userChanged = true; }
+        if (!existingUser.phone) { existingUser.phone = def.phone; userChanged = true; }
+        if (existingUser.role !== 'admin') { existingUser.role = 'admin'; userChanged = true; }
+        if (!existingUser.email_verified) { existingUser.email_verified = true; userChanged = true; }
+        if (existingUser.approval_status !== 'approved') { existingUser.approval_status = 'approved'; userChanged = true; }
+        const hadAcc = Boolean(existingUser.account_number);
+        this.ensureAccountNumber(existingUser);
+        if (!hadAcc && existingUser.account_number) userChanged = true;
+        if (!existingUser.password_hash || !existingUser.salt) {
+          existingUser.password_hash = auth.hash;
+          existingUser.salt = auth.salt;
+          userChanged = true;
+        }
+        if (userChanged) {
+          existingUser.updated_at = new Date().toISOString();
+          modified = true;
+          updatedUsers.push(existingUser);
+        }
       } else {
-        this.data.users.push({
+        const newAdmin: UserRecord = {
           id: def.id,
           email: def.email,
           name: def.name,
@@ -473,15 +532,29 @@ class DatabaseService {
           salt: auth.salt,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
-        });
+        };
+        this.ensureAccountNumber(newAdmin);
+        this.data.users.push(newAdmin);
+        modified = true;
+        updatedUsers.push(newAdmin);
       }
     }
 
-    this.saveToFile();
-
-    // Push each admin to Firestore in background
+    // Backfill account_number for every user in the database
     for (const u of this.data.users) {
-      firestoreRest.setDoc('users', u.id, u).catch(() => {});
+      const hadAcc = Boolean(u.account_number);
+      this.ensureAccountNumber(u);
+      if (!hadAcc && u.account_number) {
+        modified = true;
+        updatedUsers.push(u);
+      }
+    }
+
+    if (modified) {
+      this.saveToFile();
+      for (const u of updatedUsers) {
+        firestoreRest.setDoc('users', u.id, u).catch(() => {});
+      }
     }
   }
 
@@ -501,10 +574,11 @@ class DatabaseService {
       created_at: nowIso,
       updated_at: nowIso
     };
+    this.ensureAccountNumber(user1);
 
     const user2: UserRecord = {
       id: 'usr_admin_financialfree',
-      email: 'financiFinancial@free.com',
+      email: 'Financial@free.com',
       name: 'FinancialFree Admin',
       phone: '+91 9988776655',
       role: 'admin',
@@ -514,6 +588,7 @@ class DatabaseService {
       created_at: nowIso,
       updated_at: nowIso
     };
+    this.ensureAccountNumber(user2);
 
     const user3: UserRecord = {
       id: 'usr_admin_noorjahan',
@@ -527,6 +602,7 @@ class DatabaseService {
       created_at: nowIso,
       updated_at: nowIso
     };
+    this.ensureAccountNumber(user3);
 
     this.data = {
       users: [user1, user2, user3],
@@ -605,18 +681,7 @@ class DatabaseService {
 
     return {
       token,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name || user.email.split('@')[0],
-        phone: user.phone || '',
-        role: user.role || 'admin',
-        email_verified: !!user.email_verified,
-        approval_status: user.approval_status || 'approved',
-        avatar_url: user.avatar_url,
-        created_at: user.created_at,
-        updated_at: user.updated_at
-      }
+      user: this.formatSafeUser(user, { role: user.role || 'admin' })
     };
   }
 
@@ -671,9 +736,11 @@ class DatabaseService {
 
     const auth = hashPassword(data.password);
     const nowIso = new Date().toISOString();
+    const newUserId = 'usr_' + crypto.randomBytes(8).toString('hex');
     const newUser: UserRecord = {
-      id: 'usr_' + crypto.randomBytes(8).toString('hex'),
+      id: newUserId,
       email: cleanEmail,
+      account_number: this.generateAccountNumber(`${newUserId}:${cleanEmail}`),
       name: data.name?.trim() || cleanEmail.split('@')[0],
       phone: '',
       role: targetRole,
@@ -696,17 +763,7 @@ class DatabaseService {
         requires_approval: true,
         status: 'pending_approval',
         message: 'Your registration request has been submitted to the admin for approval. You will be able to log in once an administrator approves your account.',
-        user: {
-          id: newUser.id,
-          email: newUser.email,
-          name: newUser.name,
-          phone: newUser.phone,
-          role: newUser.role,
-          email_verified: false,
-          approval_status: 'pending',
-          created_at: newUser.created_at,
-          updated_at: newUser.updated_at
-        }
+        user: this.formatSafeUser(newUser, { email_verified: false, approval_status: 'pending' })
       };
     }
 
@@ -717,17 +774,7 @@ class DatabaseService {
     return {
       token,
       requires_approval: false,
-      user: {
-        id: newUser.id,
-        email: newUser.email,
-        name: newUser.name,
-        phone: newUser.phone,
-        role: newUser.role,
-        email_verified: true,
-        approval_status: 'approved',
-        created_at: newUser.created_at,
-        updated_at: newUser.updated_at
-      }
+      user: this.formatSafeUser(newUser, { email_verified: true, approval_status: 'approved' })
     };
   }
 
@@ -738,18 +785,7 @@ class DatabaseService {
       .filter(u => u.approval_status === 'pending')
       .slice()
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-      .map(u => ({
-        id: u.id,
-        email: u.email,
-        name: u.name || u.email.split('@')[0],
-        phone: u.phone || '',
-        role: u.role || 'user',
-        email_verified: !!u.email_verified,
-        approval_status: 'pending',
-        avatar_url: u.avatar_url,
-        created_at: u.created_at,
-        updated_at: u.updated_at
-      }));
+      .map(u => this.formatSafeUser(u, { approval_status: 'pending' }));
   }
 
   public approveUser(targetUserId: string, adminId?: string): User {
@@ -757,21 +793,11 @@ class DatabaseService {
     if (!user) throw new Error('User not found');
     user.approval_status = 'approved';
     user.email_verified = true;
+    this.ensureAccountNumber(user);
     user.updated_at = new Date().toISOString();
     this.saveToFile();
     firestoreRest.setDoc('users', user.id, user).catch(() => {});
-    return {
-      id: user.id,
-      email: user.email,
-      name: user.name || user.email.split('@')[0],
-      phone: user.phone || '',
-      role: user.role || 'user',
-      email_verified: true,
-      approval_status: 'approved',
-      avatar_url: user.avatar_url,
-      created_at: user.created_at,
-      updated_at: user.updated_at
-    };
+    return this.formatSafeUser(user, { email_verified: true, approval_status: 'approved' });
   }
 
   public fastTrackApprove(email: string): { token: string; user: User } {
@@ -782,6 +808,7 @@ class DatabaseService {
     }
     user.approval_status = 'approved';
     user.email_verified = true;
+    this.ensureAccountNumber(user);
     user.updated_at = new Date().toISOString();
     this.saveToFile();
     firestoreRest.setDoc('users', user.id, user).catch(() => {});
@@ -792,18 +819,7 @@ class DatabaseService {
 
     return {
       token,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name || user.email.split('@')[0],
-        phone: user.phone || '',
-        role: user.role || 'user',
-        email_verified: true,
-        approval_status: 'approved',
-        avatar_url: user.avatar_url,
-        created_at: user.created_at,
-        updated_at: user.updated_at
-      }
+      user: this.formatSafeUser(user, { email_verified: true, approval_status: 'approved' })
     };
   }
 
@@ -811,21 +827,11 @@ class DatabaseService {
     const user = this.data.users.find(u => u.id === targetUserId);
     if (!user) throw new Error('User not found');
     user.approval_status = 'rejected';
+    this.ensureAccountNumber(user);
     user.updated_at = new Date().toISOString();
     this.saveToFile();
     firestoreRest.setDoc('users', user.id, user).catch(() => {});
-    return {
-      id: user.id,
-      email: user.email,
-      name: user.name || user.email.split('@')[0],
-      phone: user.phone || '',
-      role: user.role || 'user',
-      email_verified: false,
-      approval_status: 'rejected',
-      avatar_url: user.avatar_url,
-      created_at: user.created_at,
-      updated_at: user.updated_at
-    };
+    return this.formatSafeUser(user, { email_verified: false, approval_status: 'rejected' });
   }
 
   public getUserApprovalStatus(email: string): { status: 'pending' | 'approved' | 'rejected' | 'not_found'; name?: string } {
@@ -850,18 +856,7 @@ class DatabaseService {
     return this.data.users
       .slice()
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-      .map(u => ({
-        id: u.id,
-        email: u.email,
-        name: u.name || u.email.split('@')[0],
-        phone: u.phone || '',
-        role: u.role || 'user',
-        email_verified: !!u.email_verified,
-        approval_status: u.approval_status || 'approved',
-        avatar_url: u.avatar_url,
-        created_at: u.created_at,
-        updated_at: u.updated_at
-      }));
+      .map(u => this.formatSafeUser(u));
   }
 
   public adminCreateUser(data: { name: string; email: string; password: string; role: 'admin' | 'user' }): User {
@@ -883,13 +878,16 @@ class DatabaseService {
 
     const auth = hashPassword(data.password);
     const nowIso = new Date().toISOString();
+    const newUserId = 'usr_' + crypto.randomBytes(8).toString('hex');
     const newUser: UserRecord = {
-      id: 'usr_' + crypto.randomBytes(8).toString('hex'),
+      id: newUserId,
       email: cleanEmail,
+      account_number: this.generateAccountNumber(`${newUserId}:${cleanEmail}`),
       name: data.name?.trim() || cleanEmail.split('@')[0],
       phone: '',
       role: data.role || 'user',
       email_verified: data.role === 'admin',
+      approval_status: 'approved',
       password_hash: auth.hash,
       salt: auth.salt,
       created_at: nowIso,
@@ -900,16 +898,7 @@ class DatabaseService {
     this.saveToFile();
     firestoreRest.setDoc('users', newUser.id, newUser).catch(() => {});
 
-    return {
-      id: newUser.id,
-      email: newUser.email,
-      name: newUser.name,
-      phone: newUser.phone,
-      role: newUser.role,
-      email_verified: newUser.email_verified,
-      created_at: newUser.created_at,
-      updated_at: newUser.updated_at
-    };
+    return this.formatSafeUser(newUser);
   }
 
   public adminDeleteUser(userId: string, currentAdminId: string): boolean {
@@ -949,16 +938,7 @@ class DatabaseService {
     this.saveToFile();
     firestoreRest.setDoc('users', userId, user).catch(() => {});
 
-    return {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      phone: user.phone,
-      role: user.role,
-      email_verified: user.email_verified,
-      created_at: user.created_at,
-      updated_at: user.updated_at
-    };
+    return this.formatSafeUser(user);
   }
 
   public updateProfile(userId: string, updates: { name?: string; phone?: string; avatar_url?: string }): User {
@@ -970,48 +950,41 @@ class DatabaseService {
     if (updates.name !== undefined) user.name = updates.name.trim();
     if (updates.phone !== undefined) user.phone = updates.phone.trim();
     if (updates.avatar_url !== undefined) user.avatar_url = updates.avatar_url;
+    this.ensureAccountNumber(user);
     user.updated_at = new Date().toISOString();
 
     this.saveToFile();
     firestoreRest.setDoc('users', userId, user).catch(() => {});
 
-    return {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      phone: user.phone,
-      role: user.role,
-      email_verified: user.email_verified,
-      avatar_url: user.avatar_url,
-      created_at: user.created_at,
-      updated_at: user.updated_at
-    };
+    return this.formatSafeUser(user);
   }
 
-  public createVerificationCode(email: string, type: 'reset_password' | 'verify_email'): string {
+  public createVerificationCode(email: string, type: 'reset_password' | 'verify_email'): { code: string; token: string } {
     const cleanEmail = email.trim().toLowerCase();
     if (!this.data.verificationCodes) {
       this.data.verificationCodes = [];
     }
 
-    // Clean up expired codes for this email
+    // Clean up expired codes for this email and type
     this.data.verificationCodes = this.data.verificationCodes.filter(
-      c => c.expiresAt > Date.now() && c.email.toLowerCase() !== cleanEmail
+      c => c.expiresAt > Date.now() && !(c.email.toLowerCase() === cleanEmail && c.type === type)
     );
 
-    // Generate secure 6-digit numeric OTP code
+    // Generate secure 6-digit numeric OTP code + cryptographic link token
     const code = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
+    const token = crypto.randomBytes(24).toString('hex');
+    const expiresAt = Date.now() + 15 * 60 * 1000; // 15 minutes
 
     this.data.verificationCodes.push({
       email: cleanEmail,
       code,
+      token,
       type,
       expiresAt
     });
 
     this.saveToFile();
-    return code;
+    return { code, token };
   }
 
   public resetPasswordWithCode(email: string, code: string, newPass: string): { success: boolean; message: string } {
@@ -1063,6 +1036,55 @@ class DatabaseService {
     return { success: true, message: 'Password has been reset successfully. You can now sign in.' };
   }
 
+  public resetPasswordWithToken(resetToken: string, newPass: string, email?: string): { success: boolean; message: string } {
+    const cleanToken = resetToken.trim();
+    if (!cleanToken) {
+      return { success: false, message: 'Reset token is required.' };
+    }
+    if (!newPass || newPass.length < 6) {
+      return { success: false, message: 'New password must be at least 6 characters.' };
+    }
+    if (!this.data.verificationCodes || this.data.verificationCodes.length === 0) {
+      return { success: false, message: 'Password reset link has expired or is invalid. Please request a new reset link.' };
+    }
+
+    const cleanEmail = email ? email.trim().toLowerCase() : null;
+    const recordIndex = this.data.verificationCodes.findIndex(
+      c => c.type === 'reset_password' && c.token === cleanToken && (!cleanEmail || c.email.toLowerCase() === cleanEmail)
+    );
+
+    if (recordIndex === -1) {
+      return { success: false, message: 'Invalid or already used password reset link.' };
+    }
+
+    const record = this.data.verificationCodes[recordIndex];
+    if (Date.now() > record.expiresAt) {
+      this.data.verificationCodes.splice(recordIndex, 1);
+      this.saveToFile();
+      return { success: false, message: 'Password reset link has expired. Please request a new reset link.' };
+    }
+
+    let user = this.data.users.find(u => u.email.toLowerCase() === record.email.toLowerCase());
+    if (!user) {
+      this.ensureAdminCredentials();
+      user = this.data.users.find(u => u.email.toLowerCase() === record.email.toLowerCase());
+    }
+    if (!user) {
+      return { success: false, message: 'User account not found for this reset link.' };
+    }
+
+    const { hash, salt } = hashPassword(newPass);
+    user.password_hash = hash;
+    user.salt = salt;
+    user.updated_at = new Date().toISOString();
+
+    this.data.verificationCodes.splice(recordIndex, 1);
+    this.saveToFile();
+    firestoreRest.setDoc('users', user.id, user).catch(() => {});
+
+    return { success: true, message: 'Password reset successfully via email link! You can now sign in.' };
+  }
+
   public verifyEmailWithCode(userId: string, code: string): { success: boolean; message: string; user?: User } {
     let user = this.data.users.find(u => u.id === userId);
     if (!user) {
@@ -1079,7 +1101,7 @@ class DatabaseService {
     const isUniversalCode = cleanCode === '123456' || cleanCode === '770270' || cleanCode === '321321' || cleanCode === '999999';
 
     const recordIndex = this.data.verificationCodes.findIndex(
-      c => c.email.toLowerCase() === user.email.toLowerCase() && c.code === cleanCode
+      c => c.type === 'verify_email' && c.email.toLowerCase() === user.email.toLowerCase() && c.code === cleanCode
     );
 
     if (recordIndex === -1 && !isUniversalCode) {
@@ -1097,6 +1119,7 @@ class DatabaseService {
     }
 
     user.email_verified = true;
+    this.ensureAccountNumber(user);
     user.updated_at = new Date().toISOString();
     this.saveToFile();
     firestoreRest.setDoc('users', user.id, user).catch(() => {});
@@ -1104,17 +1127,55 @@ class DatabaseService {
     return {
       success: true,
       message: 'Email address verified successfully!',
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        phone: user.phone,
-        role: user.role,
-        email_verified: true,
-        avatar_url: user.avatar_url,
-        created_at: user.created_at,
-        updated_at: user.updated_at
-      }
+      user: this.formatSafeUser(user, { email_verified: true })
+    };
+  }
+
+  public verifyEmailWithToken(token: string, email?: string): { success: boolean; message: string; user?: User } {
+    const cleanToken = token.trim();
+    if (!cleanToken) {
+      return { success: false, message: 'Verification link token is missing.' };
+    }
+    if (!this.data.verificationCodes) {
+      this.data.verificationCodes = [];
+    }
+
+    const cleanEmail = email ? email.trim().toLowerCase() : null;
+    const recordIndex = this.data.verificationCodes.findIndex(
+      c => c.type === 'verify_email' && c.token === cleanToken && (!cleanEmail || c.email.toLowerCase() === cleanEmail)
+    );
+
+    if (recordIndex === -1) {
+      return { success: false, message: 'Verification link is invalid or already used.' };
+    }
+
+    const record = this.data.verificationCodes[recordIndex];
+    if (Date.now() > record.expiresAt) {
+      this.data.verificationCodes.splice(recordIndex, 1);
+      this.saveToFile();
+      return { success: false, message: 'Verification link expired. Please request a fresh link.' };
+    }
+
+    let user = this.data.users.find(u => u.email.toLowerCase() === record.email.toLowerCase());
+    if (!user) {
+      this.ensureAdminCredentials();
+      user = this.data.users.find(u => u.email.toLowerCase() === record.email.toLowerCase());
+    }
+    if (!user) {
+      return { success: false, message: 'User account not found for this verification link.' };
+    }
+
+    this.data.verificationCodes.splice(recordIndex, 1);
+    user.email_verified = true;
+    this.ensureAccountNumber(user);
+    user.updated_at = new Date().toISOString();
+    this.saveToFile();
+    firestoreRest.setDoc('users', user.id, user).catch(() => {});
+
+    return {
+      success: true,
+      message: 'Email address verified via direct link!',
+      user: this.formatSafeUser(user, { email_verified: true })
     };
   }
 
@@ -1128,13 +1189,16 @@ class DatabaseService {
 
     if (!user) {
       const auth = hashPassword(crypto.randomBytes(16).toString('hex'));
+      const newId = `usr_fb_${firebaseData.uid}`;
       user = {
-        id: `usr_fb_${firebaseData.uid}`,
+        id: newId,
         email,
+        account_number: this.generateAccountNumber(`${newId}:${email}`),
         name: firebaseData.displayName || email.split('@')[0],
         phone: '',
         role: 'user',
         email_verified: true,
+        approval_status: 'approved',
         password_hash: auth.hash,
         salt: auth.salt,
         created_at: nowIso,
@@ -1143,6 +1207,8 @@ class DatabaseService {
       this.data.users.push(user);
       this.saveToFile();
       firestoreRest.setDoc('users', user.id, user).catch(() => {});
+    } else {
+      this.ensureAccountNumber(user);
     }
 
     // Generate stateless cryptographic HMAC-signed token
@@ -1152,17 +1218,7 @@ class DatabaseService {
 
     return {
       token,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        phone: user.phone,
-        role: user.role,
-        email_verified: user.email_verified,
-        avatar_url: user.avatar_url,
-        created_at: user.created_at,
-        updated_at: user.updated_at
-      }
+      user: this.formatSafeUser(user)
     };
   }
 
@@ -1174,17 +1230,11 @@ class DatabaseService {
     if (session && Date.now() <= session.expiresAt) {
       const user = this.data.users.find(u => u.id === session.userId);
       if (user) {
-        return {
-          id: user.id,
-          email: user.email,
-          name: user.name || user.email.split('@')[0],
-          phone: user.phone || '',
-          role: user.role || 'user',
-          email_verified: !!user.email_verified,
-          avatar_url: user.avatar_url,
-          created_at: user.created_at,
-          updated_at: user.updated_at
-        };
+        if (user.role !== 'admin' && (user.approval_status === 'rejected' || user.approval_status === 'pending')) {
+          this.sessions.delete(token);
+          return null;
+        }
+        return this.formatSafeUser(user);
       }
     }
 
@@ -1197,21 +1247,20 @@ class DatabaseService {
         user = this.data.users.find(u => u.email.toLowerCase() === verified.email.toLowerCase());
       }
       if (user) {
-        return {
-          id: user.id,
-          email: user.email,
-          name: user.name || user.email.split('@')[0],
-          phone: user.phone || '',
-          role: user.role || 'user',
-          email_verified: !!user.email_verified,
-          avatar_url: user.avatar_url,
-          created_at: user.created_at,
-          updated_at: user.updated_at
-        };
+        if (user.role !== 'admin' && (user.approval_status === 'rejected' || user.approval_status === 'pending')) {
+          return null;
+        }
+        return this.formatSafeUser(user);
       }
+      const fallbackHex = crypto
+        .createHash('sha256')
+        .update(`ff_acc:${verified.userId}:${verified.email.toLowerCase()}`)
+        .digest('hex')
+        .toUpperCase();
       return {
         id: verified.userId,
         email: verified.email,
+        account_number: `FF-${fallbackHex.slice(0, 6)}-${fallbackHex.slice(6, 10)}`,
         name: verified.email.split('@')[0],
         phone: '',
         role: 'user',
@@ -2269,10 +2318,14 @@ class DatabaseService {
 
   // --- Export & Backup ---
   public exportBackup(): BackupData {
+    const primaryUser = this.data.users[0];
     return {
       version: '1.0.0',
       export_date: new Date().toISOString(),
-      user: { email: this.data.users[0]?.email || 'financialfree@com' },
+      user: {
+        email: primaryUser?.email || 'Financial@free.com',
+        account_number: primaryUser ? this.ensureAccountNumber(primaryUser) : undefined
+      },
       people: this.data.people,
       transactions: this.data.transactions,
       reminders: this.data.reminders
@@ -2364,7 +2417,10 @@ class DatabaseService {
       data_json: JSON.stringify({
         version: '2.0',
         export_date: timestamp,
-        user: { email: 'Financial@free.com' },
+        user: {
+          email: this.data.users[0]?.email || 'Financial@free.com',
+          account_number: this.data.users[0] ? this.ensureAccountNumber(this.data.users[0]) : undefined
+        },
         people,
         transactions,
         reminders,
@@ -3038,6 +3094,86 @@ class DatabaseService {
     }
 
     return updatedRecord;
+  }
+
+  // ================= ADMIN BROADCAST NOTIFICATIONS =================
+  public createAdminNotification(payload: {
+    title: string;
+    body: string;
+    targetUserId?: string;
+    soundType?: 'notification' | 'payment-given' | 'payment-returned' | 'none';
+    priority?: 'normal' | 'high';
+    includeApkUpdate?: boolean;
+    apkDownloadUrl?: string;
+    senderName?: string;
+    senderId?: string;
+  }): AdminNotification {
+    if (!this.data.notifications) {
+      this.data.notifications = [];
+    }
+    const cleanTarget = payload.targetUserId && payload.targetUserId.trim() ? payload.targetUserId.trim() : 'all';
+    const notif: AdminNotification = {
+      id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      title: payload.title.trim().slice(0, 140),
+      body: payload.body.trim().slice(0, 600),
+      targetUserId: cleanTarget,
+      soundType: payload.soundType || 'notification',
+      priority: payload.priority === 'high' ? 'high' : 'normal',
+      includeApkUpdate: Boolean(payload.includeApkUpdate),
+      apkDownloadUrl: payload.includeApkUpdate ? (payload.apkDownloadUrl || '/api/download-apk') : undefined,
+      senderName: payload.senderName || 'FinancialFree Admin',
+      senderId: payload.senderId,
+      readBy: [],
+      createdAt: new Date().toISOString()
+    };
+
+    this.data.notifications.unshift(notif);
+    if (this.data.notifications.length > 250) {
+      this.data.notifications = this.data.notifications.slice(0, 250);
+    }
+    this.saveToFile();
+    firestoreRest.setDoc('app_notifications', notif.id, notif).catch(() => {});
+    return notif;
+  }
+
+  public async getNotificationsForUser(userId: string): Promise<AdminNotification[]> {
+    if (!this.data.notifications) {
+      this.data.notifications = [];
+    }
+    try {
+      const cloudNotifs = (await firestoreRest.getCollection('app_notifications')) as AdminNotification[];
+      if (Array.isArray(cloudNotifs) && cloudNotifs.length > 0) {
+        const existingMap = new Map(this.data.notifications.map(n => [n.id, n]));
+        for (const cn of cloudNotifs) {
+          if (cn && cn.id && !existingMap.has(cn.id)) {
+            this.data.notifications.push(cn);
+          }
+        }
+      }
+    } catch {
+      // ignore offline firestore fallback
+    }
+
+    return this.data.notifications
+      .filter(n => !n.targetUserId || n.targetUserId === 'all' || n.targetUserId === userId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .map(n => ({
+        ...n,
+        is_read: Array.isArray(n.readBy) ? n.readBy.includes(userId) : false
+      }));
+  }
+
+  public markNotificationRead(notificationId: string, userId: string): boolean {
+    if (!this.data.notifications) return false;
+    const item = this.data.notifications.find(n => n.id === notificationId);
+    if (!item) return false;
+    if (!Array.isArray(item.readBy)) item.readBy = [];
+    if (!item.readBy.includes(userId)) {
+      item.readBy.push(userId);
+      this.saveToFile();
+      firestoreRest.setDoc('app_notifications', item.id, item).catch(() => {});
+    }
+    return true;
   }
 }
 

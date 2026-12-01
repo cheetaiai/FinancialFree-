@@ -2,8 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { api } from '../../lib/api';
-import { User } from '../../types';
-import { adminApproveUserInFirestore, adminRejectUserInFirestore } from '../../lib/firebaseDatabase';
+import { User, AdminNotificationSoundType } from '../../types';
+import {
+  adminApproveUserInFirestore,
+  adminRejectUserInFirestore,
+  saveAppNotificationToFirestore
+} from '../../lib/firebaseDatabase';
 import {
   Users,
   UserPlus,
@@ -26,12 +30,16 @@ import {
   Activity,
   Sparkles,
   Terminal,
-  Check
+  Check,
+  Send,
+  Bell,
+  Smartphone
 } from 'lucide-react';
 import { LiquidGlassCard } from '../ui/LiquidGlassCard';
 import { LiquidButton } from '../ui/LiquidButton';
 import { motion, AnimatePresence } from 'motion/react';
 import { playTickSound, playReturnMoneySound } from '../../lib/soundEffects';
+import { sendAppNotification } from '../../lib/notifications';
 
 export const AdminUserManagementCard: React.FC = () => {
   const { user: currentUser } = useAuth();
@@ -61,6 +69,15 @@ export const AdminUserManagementCard: React.FC = () => {
   const [role, setRole] = useState<'admin' | 'user'>('user');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Admin Broadcast Notification Composer state
+  const [notifTitle, setNotifTitle] = useState('');
+  const [notifBody, setNotifBody] = useState('');
+  const [notifTargetUserId, setNotifTargetUserId] = useState('all');
+  const [notifSound, setNotifSound] = useState<AdminNotificationSoundType>('notification');
+  const [notifPriority, setNotifPriority] = useState<'normal' | 'high'>('normal');
+  const [notifIncludeApk, setNotifIncludeApk] = useState(false);
+  const [isSendingNotif, setIsSendingNotif] = useState(false);
 
   const fetchUsers = async () => {
     try {
@@ -212,6 +229,46 @@ export const AdminUserManagementCard: React.FC = () => {
     }
   };
 
+  const handleSendAdminNotification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!notifTitle.trim() || !notifBody.trim()) {
+      showToast('Enter both a notification title and message.', 'error');
+      return;
+    }
+    setIsSendingNotif(true);
+    try {
+      const res = await api.sendAdminNotification({
+        title: notifTitle.trim(),
+        body: notifBody.trim(),
+        targetUserId: notifTargetUserId,
+        soundType: notifSound,
+        priority: notifPriority,
+        includeApkUpdate: notifIncludeApk
+      });
+      if (res?.notification) {
+        await saveAppNotificationToFirestore(res.notification).catch(() => false);
+      }
+      await sendAppNotification({
+        title: `Sent: ${notifTitle.trim()}`,
+        body: notifBody.trim(),
+        soundType: notifSound
+      }).catch(() => false);
+
+      window.dispatchEvent(new CustomEvent('financialfree_refresh_notifications'));
+      showToast(
+        `Notification broadcasted to ${notifTargetUserId === 'all' ? 'all app users' : 'selected user'}!`,
+        'success'
+      );
+      setNotifTitle('');
+      setNotifBody('');
+      setNotifIncludeApk(false);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to send notification', 'error');
+    } finally {
+      setIsSendingNotif(false);
+    }
+  };
+
   if (currentUser?.role !== 'admin') {
     return null;
   }
@@ -276,6 +333,133 @@ export const AdminUserManagementCard: React.FC = () => {
           </LiquidButton>
         </div>
       </div>
+
+      {/* ADMIN PUSH NOTIFICATION COMPOSER (Send Real Notifications to App Users) */}
+      <form
+        onSubmit={handleSendAdminNotification}
+        className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-blue-500/10 via-indigo-500/5 to-emerald-500/10 border border-blue-500/30 space-y-3.5"
+      >
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-md shrink-0">
+              <Bell size={18} />
+            </div>
+            <div>
+              <h4 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <span>Send Notification to App Users</span>
+                <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                  Live Push + Sound
+                </span>
+              </h4>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                Broadcast real OS alerts, payment chime triggers, or Android APK update prompts directly to users.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+              Notification Title
+            </label>
+            <input
+              type="text"
+              required
+              value={notifTitle}
+              onChange={e => setNotifTitle(e.target.value)}
+              placeholder="e.g., Financial Free v.6.4.4 Update Ready"
+              className="w-full px-3.5 py-2 rounded-xl text-xs font-medium glass-input"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                Recipient
+              </label>
+              <select
+                value={notifTargetUserId}
+                onChange={e => setNotifTargetUserId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl text-xs font-medium glass-input"
+              >
+                <option value="all">All Users ({users.length})</option>
+                {users.map(u => (
+                  <option key={u.id} value={u.id}>
+                    {u.name || u.email}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                Alert Sound
+              </label>
+              <select
+                value={notifSound}
+                onChange={e => setNotifSound(e.target.value as AdminNotificationSoundType)}
+                className="w-full px-3 py-2 rounded-xl text-xs font-medium glass-input"
+              >
+                <option value="notification">Notification Chime</option>
+                <option value="payment-given">Faaah / Money Out FX</option>
+                <option value="payment-returned">Duck Toy / Return FX</option>
+                <option value="none">Silent</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+            Message Body
+          </label>
+          <textarea
+            rows={2}
+            required
+            value={notifBody}
+            onChange={e => setNotifBody(e.target.value)}
+            placeholder="Write an announcement, reminder, or APK update alert to deliver to users..."
+            className="w-full px-3.5 py-2 rounded-xl text-xs font-medium glass-input resize-none"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-4 flex-wrap text-xs">
+            <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={notifIncludeApk}
+                onChange={e => setNotifIncludeApk(e.target.checked)}
+                className="rounded border-slate-300 text-blue-600"
+              />
+              <Smartphone size={14} className="text-indigo-500" />
+              <span>Attach Android APK Update Download</span>
+            </label>
+
+            <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={notifPriority === 'high'}
+                onChange={e => setNotifPriority(e.target.checked ? 'high' : 'normal')}
+                className="rounded border-slate-300 text-rose-600"
+              />
+              <span>High Priority Alert</span>
+            </label>
+          </div>
+
+          <LiquidButton
+            type="submit"
+            variant="primary"
+            size="sm"
+            isLoading={isSendingNotif}
+            icon={<Send size={13} />}
+            className="bg-gradient-to-r from-blue-600 to-indigo-600 font-bold"
+          >
+            Send Notification Now
+          </LiquidButton>
+        </div>
+      </form>
 
       {/* ADMIN APPROVAL PIPELINE DIAGNOSTIC SUITE */}
       {(isDiagnosticOpen || diagnosticResult) && (
@@ -397,11 +581,16 @@ export const AdminUserManagementCard: React.FC = () => {
                     {pUser.name ? pUser.name.charAt(0).toUpperCase() : 'U'}
                   </div>
                   <div>
-                    <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
                       <span>{pUser.name || 'Unnamed User'}</span>
                       <span className="text-[10px] px-2 py-0.2 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 font-normal">
                         {pUser.role === 'admin' ? 'Admin Request' : 'Standard User'}
                       </span>
+                      {pUser.account_number && (
+                        <span className="text-[10px] px-2 py-0.2 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 font-mono">
+                          {pUser.account_number}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
                       {pUser.email}
@@ -510,8 +699,16 @@ export const AdminUserManagementCard: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 flex-wrap">
                     <span className="truncate">{u.email}</span>
+                    {u.account_number && (
+                      <>
+                        <span>•</span>
+                        <span className="font-mono text-blue-600 dark:text-blue-400 font-semibold">
+                          {u.account_number}
+                        </span>
+                      </>
+                    )}
                     <span>•</span>
                     <span className="shrink-0 flex items-center gap-1">
                       <Calendar size={10} />

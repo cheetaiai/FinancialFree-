@@ -16,7 +16,8 @@ import {
   Fingerprint,
   LogOut,
   QrCode,
-  ShoppingBag
+  ShoppingBag,
+  Smartphone
 } from 'lucide-react';
 import { QuickAddRadialMenu } from '../ui/QuickAddRadialMenu';
 import { useBiometricAuth } from '../../context/BiometricAuthContext';
@@ -41,6 +42,7 @@ interface BottomNavigationProps {
   onOpenAddPersonModal: () => void;
   onOpenScanQrModal?: () => void;
   onOpenAiDrawer?: () => void;
+  onOpenAndroidInstall?: () => void;
   onLogoutRequest?: () => void;
 }
 
@@ -52,22 +54,39 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
   onOpenAddPersonModal,
   onOpenScanQrModal,
   onOpenAiDrawer,
+  onOpenAndroidInstall,
   onLogoutRequest
 }) => {
   const { lockApp, settings } = useBiometricAuth();
   const { totalBadgeCount, overdueCount } = useRemindersBadge();
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isDesktopMoreOpen, setIsDesktopMoreOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+  const desktopMoreRef = useRef<HTMLDivElement>(null);
 
-  // Close more menu when clicking outside
+  // Close more menus when clicking/tapping outside or pressing Escape
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+    const handleClickOutside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (moreMenuRef.current && !moreMenuRef.current.contains(target)) {
         setIsMoreMenuOpen(false);
       }
+      if (desktopMoreRef.current && !desktopMoreRef.current.contains(target)) {
+        setIsDesktopMoreOpen(false);
+      }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsMoreMenuOpen(false);
+        setIsDesktopMoreOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   // Desktop / Tablet full view tabs
@@ -110,13 +129,13 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
         Includes Reminders, People, Ledger, Dashboard, Plus, and 'More' (Settings, Monthly, Yearly, Reports)
         =========================================================
       */}
-      <div className="md:hidden pointer-events-auto rounded-3xl liquid-glass-floating border border-white/70 dark:border-white/15 px-2 py-1.5 shadow-2xl flex items-center justify-between w-full max-w-md relative">
+      <div className="md:hidden pointer-events-auto rounded-3xl os-liquid-dock liquid-glass-specular px-2 py-1.5 flex items-center justify-between w-full max-w-md relative">
         {/* Left Mobile Tabs: Dashboard & People */}
         <div className="flex items-center justify-around flex-1">
           <button
             type="button"
             onClick={() => onSelectTab('dashboard')}
-            className={`relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer ${
+            className={`relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
               currentTab === 'dashboard'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
                 : 'text-slate-700 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -126,7 +145,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
               <motion.div
                 layoutId="active-tab-indicator-mobile"
                 transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-                className="absolute inset-0 rounded-2xl bg-blue-500/10 dark:bg-white/10 -z-10"
+                className="absolute inset-0 rounded-2xl os-liquid-pill -z-10"
               />
             )}
             <LayoutDashboard size={19} className={currentTab === 'dashboard' ? 'stroke-[2.4]' : 'stroke-[1.8]'} />
@@ -146,7 +165,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
               <motion.div
                 layoutId="active-tab-indicator-mobile"
                 transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-                className="absolute inset-0 rounded-2xl bg-blue-500/10 dark:bg-white/10 -z-10"
+                className="absolute inset-0 rounded-2xl os-liquid-pill -z-10"
               />
             )}
             <Users size={19} className={currentTab === 'people' ? 'stroke-[2.4]' : 'stroke-[1.8]'} />
@@ -169,7 +188,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
           <button
             type="button"
             onClick={() => onSelectTab('transactions')}
-            className={`relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer ${
+            className={`relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
               currentTab === 'transactions'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
                 : 'text-slate-700 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -179,7 +198,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
               <motion.div
                 layoutId="active-tab-indicator-mobile"
                 transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-                className="absolute inset-0 rounded-2xl bg-blue-500/10 dark:bg-white/10 -z-10"
+                className="absolute inset-0 rounded-2xl os-liquid-pill -z-10"
               />
             )}
             <ReceiptText size={19} className={currentTab === 'transactions' ? 'stroke-[2.4]' : 'stroke-[1.8]'} />
@@ -189,7 +208,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
           <button
             type="button"
             onClick={() => onSelectTab('reminders')}
-            className={`relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer ${
+            className={`relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
               currentTab === 'reminders'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
@@ -199,7 +218,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
               <motion.div
                 layoutId="active-tab-indicator-mobile"
                 transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-                className="absolute inset-0 rounded-2xl bg-blue-500/10 dark:bg-white/10 -z-10"
+                className="absolute inset-0 rounded-2xl os-liquid-pill -z-10"
               />
             )}
             <div className="relative">
@@ -224,8 +243,10 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
           <div className="relative flex-1">
             <button
               type="button"
-              onClick={() => setIsMoreMenuOpen(!isMoreMenuOpen)}
-              className={`relative w-full py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer ${
+              onClick={() => setIsMoreMenuOpen(prev => !prev)}
+              aria-expanded={isMoreMenuOpen}
+              aria-label="More Navigation Options"
+              className={`relative w-full py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
                 isMoreTabActive || isMoreMenuOpen
                   ? 'text-blue-600 dark:text-blue-400 font-bold'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
@@ -235,10 +256,12 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                 <motion.div
                   layoutId="active-tab-indicator-mobile-more"
                   transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-                  className="absolute inset-0 rounded-2xl bg-blue-500/10 dark:bg-white/10 -z-10"
+                  className="absolute inset-0 rounded-2xl os-liquid-pill -z-10"
                 />
               )}
-              {isMoreTabActive && currentTab === 'settings' ? (
+              {isMoreTabActive && currentTab === 'shopping' ? (
+                <ShoppingBag size={19} className="stroke-[2.4] text-blue-600 dark:text-blue-400" />
+              ) : isMoreTabActive && currentTab === 'settings' ? (
                 <Settings size={19} className="stroke-[2.4] text-blue-600 dark:text-blue-400" />
               ) : isMoreTabActive && currentTab === 'reports' ? (
                 <FileBarChart2 size={19} className="stroke-[2.4] text-blue-600 dark:text-blue-400" />
@@ -251,7 +274,9 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
               )}
               <span className="text-[10px] mt-0.5 font-medium leading-tight">
                 {isMoreTabActive
-                  ? currentTab === 'settings'
+                  ? currentTab === 'shopping'
+                    ? 'Shopping'
+                    : currentTab === 'settings'
                     ? 'Settings'
                     : currentTab === 'reports'
                     ? 'Reports'
@@ -265,13 +290,21 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
             {/* Mobile More Popover Menu */}
             <AnimatePresence>
               {isMoreMenuOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: 15, scale: 0.95 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 15, scale: 0.95 }}
-                  transition={{ type: 'spring', stiffness: 450, damping: 30 }}
-                  className="absolute bottom-16 right-0 w-64 p-2 rounded-3xl liquid-glass-floating border border-white/80 dark:border-white/20 shadow-2xl z-50 space-y-1 bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl"
-                >
+                <>
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    onClick={() => setIsMoreMenuOpen(false)}
+                    className="fixed inset-0 bg-black/20 backdrop-blur-[1px] z-40 pointer-events-auto"
+                  />
+                  <motion.div
+                    initial={{ opacity: 0, y: 15, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 15, scale: 0.95 }}
+                    transition={{ type: 'spring', stiffness: 450, damping: 30 }}
+                    className="absolute bottom-16 right-0 w-64 max-w-[calc(100vw-1.5rem)] max-h-[70vh] overflow-y-auto p-2 rounded-3xl liquid-glass-floating border border-white/80 dark:border-white/20 shadow-2xl z-[60] space-y-1 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl"
+                  >
                   <div className="px-3 py-2 border-b border-black/5 dark:border-white/10 flex items-center justify-between">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                       More Navigation
@@ -410,7 +443,8 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                       </div>
                     </button>
                   )}
-                </motion.div>
+                  </motion.div>
+                </>
               )}
             </AnimatePresence>
           </div>
@@ -424,7 +458,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
         Displays all 8 tabs with icons and smooth spring indicators
         =========================================================
       */}
-      <div className="hidden md:flex pointer-events-auto rounded-3xl liquid-glass-floating border border-white/70 dark:border-white/15 px-3 py-2 shadow-2xl items-center gap-1 max-w-4xl w-full justify-between">
+      <div className="hidden md:flex pointer-events-auto rounded-3xl os-liquid-dock liquid-glass-specular px-3 py-2 items-center gap-1 max-w-4xl w-full justify-between">
         {/* Left 4 Desktop/Tablet tabs */}
         <div className="flex items-center gap-1">
           {allDesktopTabs.slice(0, 4).map(item => {
@@ -435,7 +469,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`relative px-3 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                className={`relative px-3 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
                   isActive
                     ? 'text-blue-600 dark:text-blue-400 font-bold'
                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
@@ -445,7 +479,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                   <motion.div
                     layoutId="active-tab-indicator-desktop"
                     transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-                    className="absolute inset-0 rounded-2xl bg-blue-500/10 dark:bg-white/10 -z-10"
+                    className="absolute inset-0 rounded-2xl os-liquid-pill -z-10"
                   />
                 )}
                 <Icon size={18} className={isActive ? 'stroke-[2.5]' : 'stroke-[1.8]'} />
@@ -461,11 +495,12 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
             onOpenGiveModal={onOpenGiveModal}
             onOpenReturnModal={onOpenReturnModal}
             onOpenAddPersonModal={onOpenAddPersonModal}
+            onOpenScanQrModal={onOpenScanQrModal}
           />
         </div>
 
-        {/* Right 4 Desktop/Tablet tabs */}
-        <div className="flex items-center gap-1">
+        {/* Right Desktop/Tablet tabs + More button */}
+        <div className="flex items-center gap-1" ref={desktopMoreRef}>
           {allDesktopTabs.slice(4).map(item => {
             const Icon = item.icon;
             const isActive = currentTab === item.id;
@@ -474,7 +509,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`relative px-3 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                className={`relative px-2.5 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
                   isActive
                     ? 'text-blue-600 dark:text-blue-400 font-bold'
                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
@@ -484,7 +519,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                   <motion.div
                     layoutId="active-tab-indicator-desktop"
                     transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-                    className="absolute inset-0 rounded-2xl bg-blue-500/10 dark:bg-white/10 -z-10"
+                    className="absolute inset-0 rounded-2xl os-liquid-pill -z-10"
                   />
                 )}
                 <div className="relative">
@@ -506,6 +541,149 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
               </button>
             );
           })}
+
+          {/* Desktop More Action Button */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsDesktopMoreOpen(prev => !prev)}
+              aria-expanded={isDesktopMoreOpen}
+              aria-label="More Quick Tools"
+              className={`relative px-2.5 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
+                isDesktopMoreOpen
+                  ? 'text-blue-600 dark:text-blue-400 font-bold'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              {isDesktopMoreOpen && (
+                <div className="absolute inset-0 rounded-2xl os-liquid-pill -z-10" />
+              )}
+              <MoreHorizontal size={18} className={isDesktopMoreOpen ? 'stroke-[2.5]' : 'stroke-[1.8]'} />
+              <span className="text-[10px] mt-0.5 whitespace-nowrap">More</span>
+            </button>
+
+            <AnimatePresence>
+              {isDesktopMoreOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 15, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 15, scale: 0.95 }}
+                  transition={{ type: 'spring', stiffness: 450, damping: 30 }}
+                  className="absolute bottom-16 right-0 w-64 max-h-[70vh] overflow-y-auto p-2 rounded-3xl liquid-glass-floating border border-white/80 dark:border-white/20 shadow-2xl z-[60] space-y-1 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl"
+                >
+                  <div className="px-3 py-1.5 border-b border-black/5 dark:border-white/10 flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Quick Tools
+                    </span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                      v6.4.4
+                    </span>
+                  </div>
+
+                  {onOpenScanQrModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDesktopMoreOpen(false);
+                        onOpenScanQrModal();
+                      }}
+                      className="w-full flex items-center gap-3 p-2.5 rounded-2xl text-left bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold transition-all cursor-pointer border border-emerald-500/20"
+                    >
+                      <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0">
+                        <QrCode size={16} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-bold truncate">Scan QR Code</div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          Camera deep-link &amp; UPI scanner
+                        </div>
+                      </div>
+                    </button>
+                  )}
+
+                  {onOpenAiDrawer && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDesktopMoreOpen(false);
+                        onOpenAiDrawer();
+                      }}
+                      className="w-full flex items-center gap-3 p-2.5 rounded-2xl text-left bg-blue-500/10 hover:bg-blue-500/20 text-blue-700 dark:text-blue-300 font-bold transition-all cursor-pointer border border-blue-500/20"
+                    >
+                      <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center flex-shrink-0">
+                        <Sparkles size={15} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-bold truncate">AI Financial Advisor</div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          Ask debt &amp; recovery questions
+                        </div>
+                      </div>
+                    </button>
+                  )}
+
+                  {onOpenAndroidInstall && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDesktopMoreOpen(false);
+                        onOpenAndroidInstall();
+                      }}
+                      className="w-full flex items-center gap-3 p-2.5 rounded-2xl text-left bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-bold transition-all cursor-pointer border border-indigo-500/20"
+                    >
+                      <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center flex-shrink-0">
+                        <Smartphone size={15} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-bold truncate">Android APK &amp; AAB</div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          Download signed APK &amp; AAB
+                        </div>
+                      </div>
+                    </button>
+                  )}
+
+                  {settings.enabled && (settings.pinHash || settings.credentialId) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDesktopMoreOpen(false);
+                        lockApp();
+                      }}
+                      className="w-full flex items-center gap-3 p-2.5 rounded-2xl text-left bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-bold transition-all cursor-pointer border border-emerald-500/20"
+                    >
+                      <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center flex-shrink-0">
+                        <Lock size={15} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-bold truncate">Lock Vault Now</div>
+                        <div className="text-[10px] text-emerald-500/80 truncate">PIN / Biometric protection</div>
+                      </div>
+                    </button>
+                  )}
+
+                  {onLogoutRequest && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDesktopMoreOpen(false);
+                        onLogoutRequest();
+                      }}
+                      className="w-full flex items-center gap-3 p-2.5 rounded-2xl text-left bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 font-bold transition-all cursor-pointer border border-rose-500/20"
+                    >
+                      <div className="w-8 h-8 rounded-xl bg-rose-500/20 text-rose-600 dark:text-rose-400 flex items-center justify-center flex-shrink-0">
+                        <LogOut size={15} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-bold truncate">Sign Out</div>
+                        <div className="text-[10px] text-rose-500/80 truncate">End session securely</div>
+                      </div>
+                    </button>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
       </div>
     </nav>

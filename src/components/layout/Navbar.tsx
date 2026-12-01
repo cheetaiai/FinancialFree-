@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { useTheme } from '../../context/ThemeContext';
 import { useSync } from '../../context/SyncContext';
 import { useBiometricAuth } from '../../context/BiometricAuthContext';
-import { Sparkles, Sun, Moon, Laptop, LogOut, Key, ShieldCheck, Wallet, Settings, Bell, Compass, RefreshCw, CheckCircle2, AlertTriangle, Cloud, Lock, ArrowUpCircle, ShoppingBag } from 'lucide-react';
+import { LogOut, Key, ShieldCheck, Settings, Bell, RefreshCw, CheckCircle2, Lock, ArrowUpCircle, ShoppingBag, Smartphone } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAppUpdate } from '../../context/AppUpdateContext';
 import { LiquidModal } from '../ui/LiquidModal';
@@ -19,31 +18,35 @@ interface NavbarProps {
   currentTab?: TabType;
   onOpenWalkthrough?: () => void;
   onLogoutRequest?: () => void;
+  onOpenNotifications?: () => void;
+  unreadAdminNotifCount?: number;
+  onOpenAndroidInstall?: () => void;
   currentDeviceMode?: 'responsive' | 'iphone' | 'android' | 'tablet';
   onSelectDeviceMode?: (mode: 'responsive' | 'iphone' | 'android' | 'tablet') => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
-  onOpenAiDrawer,
   onNavigateTab,
   currentTab,
-  onOpenWalkthrough,
   onLogoutRequest,
-  currentDeviceMode = 'responsive',
-  onSelectDeviceMode
+  onOpenNotifications,
+  unreadAdminNotifCount = 0,
+  onOpenAndroidInstall
 }) => {
   const { user, logout, changePassword } = useAuth();
-  const { theme, setTheme, resolvedTheme } = useTheme();
-  const { syncState, lastSavedTime, statusMessage, discrepancyDetails, setIsIntegrityModalOpen } = useSync();
+  const { syncState } = useSync();
   const { lockApp, settings } = useBiometricAuth();
   const { totalBadgeCount, overdueCount } = useRemindersBadge();
-  const { hasUpdateAvailable, isUpdateInstalled, latestVersion, totalSizeFormatted, openUpdateModal } = useAppUpdate();
+  const { hasUpdateAvailable, isUpdateInstalled, latestVersion, currentVersion, totalSizeFormatted, openUpdateModal, isApkUpdatePending } = useAppUpdate();
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [currentPass, setCurrentPass] = useState('');
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
   const [passError, setPassError] = useState('');
   const [isChangingPass, setIsChangingPass] = useState(false);
+
+  const combinedBellCount = unreadAdminNotifCount + totalBadgeCount + (isApkUpdatePending ? 1 : 0);
+  const activeVersionLabel = isUpdateInstalled ? latestVersion : currentVersion;
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,18 +75,22 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-30 w-full px-2 sm:px-4 md:px-6 pt-2 sm:pt-3 pb-1.5 sm:pb-2">
-      <div className="max-w-7xl mx-auto rounded-3xl liquid-glass-primary border border-white/60 dark:border-white/10 px-3 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between shadow-sm">
+      <div className="max-w-7xl mx-auto rounded-3xl os-liquid-nav liquid-glass-specular px-3 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between gap-2">
         {/* Brand Logo */}
-        <div 
+        <div
           onClick={() => onNavigateTab && onNavigateTab('dashboard')}
-          className="flex items-center gap-2 sm:gap-3 cursor-pointer select-none"
+          className="flex items-center gap-2 sm:gap-3 cursor-pointer select-none min-w-0"
         >
           <AppLogo size="sm" animate={true} />
-          <div>
-            <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
               <h1 className="text-sm sm:text-base md:text-lg font-black tracking-tight bg-gradient-to-r from-slate-900 via-slate-800 to-slate-700 dark:from-white dark:via-slate-100 dark:to-slate-300 bg-clip-text text-transparent">
                 FinancialFree
               </h1>
+
+              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/25">
+                {activeVersionLabel}
+              </span>
 
               {/* Dynamic Real-Time Sync & Save Status Indicator */}
               <AnimatePresence mode="wait">
@@ -124,72 +131,86 @@ export const Navbar: React.FC<NavbarProps> = ({
               </AnimatePresence>
             </div>
             <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium hidden md:block">
-              Personal Money Lending & Return Tracker
+              Android & OS Liquid-Glass Ledger • Cloud Vault
             </p>
           </div>
         </div>
 
-        {/* Right Actions - Cleaned & De-cluttered for Phone, Tablet & Desktop */}
-        <div className="flex items-center gap-1 sm:gap-2 md:gap-2.5 shrink-0">
-          {/* Quick Reminders & Overdue Badged Icon */}
-          {onNavigateTab && (
+        {/* Right Actions */}
+        <div className="flex items-center gap-1 sm:gap-1.5 md:gap-2 shrink-0">
+          {/* Notification Center Bell (Admin Broadcasts + Reminders) */}
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenNotifications) {
+                onOpenNotifications();
+              } else if (onNavigateTab) {
+                onNavigateTab('reminders');
+              }
+            }}
+            className="relative p-2 rounded-2xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer flex items-center justify-center text-slate-900 dark:text-white min-w-[38px] min-h-[38px]"
+            title="Notifications & Reminders"
+            aria-label="Notifications and reminders"
+          >
+            <Bell size={18} className={combinedBellCount > 0 ? 'stroke-[2.2] text-blue-600 dark:text-blue-400' : 'stroke-[1.9]'} />
+            {combinedBellCount > 0 && (
+              <span
+                className={`absolute -top-0.5 -right-0.5 px-1 min-w-[16px] h-[16px] rounded-full text-[9px] font-black text-white flex items-center justify-center border border-white dark:border-slate-900 shadow-sm ${
+                  unreadAdminNotifCount > 0 || overdueCount > 0 || isApkUpdatePending ? 'bg-rose-600 animate-pulse' : 'bg-amber-500'
+                }`}
+              >
+                {combinedBellCount > 99 ? '99+' : combinedBellCount}
+              </span>
+            )}
+          </button>
+
+          {/* Install Android App Shortcut */}
+          {onOpenAndroidInstall && (
             <button
               type="button"
-              onClick={() => onNavigateTab('reminders')}
-              className={`relative p-2 rounded-2xl hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer flex items-center justify-center ${
-                currentTab === 'reminders'
-                  ? 'text-blue-600 dark:text-blue-400 bg-blue-500/10 dark:bg-white/10'
-                  : 'text-slate-900 dark:text-white'
-              }`}
-              title={`${totalBadgeCount} Overdue / Pending Follow-ups`}
-              aria-label="Reminders and follow-ups"
+              onClick={onOpenAndroidInstall}
+              className="px-2.5 py-1.5 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 transition-all cursor-pointer flex items-center gap-1.5 text-xs font-bold shrink-0"
+              title="Install Android App / Download APK Project"
+              aria-label="Install Android App"
             >
-              <Bell size={18} className={currentTab === 'reminders' ? 'stroke-[2.4]' : 'stroke-[1.9]'} />
-              {totalBadgeCount > 0 && (
-                <span
-                  className={`absolute -top-0.5 -right-0.5 px-1 min-w-[15px] h-[15px] rounded-full text-[9px] font-black text-white flex items-center justify-center border border-white dark:border-slate-900 shadow-sm ${
-                    overdueCount > 0 ? 'bg-rose-600 animate-pulse' : 'bg-amber-500'
-                  }`}
-                >
-                  {totalBadgeCount > 99 ? '99+' : totalBadgeCount}
-                </span>
-              )}
+              <Smartphone size={15} className="shrink-0" />
+              <span className="hidden lg:inline">Android App</span>
             </button>
           )}
 
-          {/* Shopping 🛍 & Groceries Navigation Shortcut */}
+          {/* Shopping Shortcut */}
           {onNavigateTab && (
             <button
               onClick={() => onNavigateTab('shopping')}
               className={`px-2.5 py-1.5 rounded-2xl transition-colors cursor-pointer hidden md:flex items-center gap-1.5 text-xs font-semibold ${
                 currentTab === 'shopping'
-                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400 font-bold border border-amber-500/30'
+                  ? 'os-liquid-pill text-amber-700 dark:text-amber-300 font-bold'
                   : 'hover:bg-black/5 dark:hover:bg-white/10 text-slate-900 dark:text-white'
               }`}
-              title="Shopping 🛍 & Groceries (Home Spends)"
+              title="Shopping & Groceries"
             >
               <ShoppingBag size={16} className={currentTab === 'shopping' ? 'text-amber-500 stroke-[2.5]' : 'text-amber-500/80 stroke-[1.8]'} />
               <span className="hidden lg:inline font-bold">Shopping</span>
             </button>
           )}
 
-          {/* Quick Settings Shortcut Icon */}
+          {/* Quick Settings Shortcut */}
           {onNavigateTab && (
             <button
               onClick={() => onNavigateTab('settings')}
               className={`p-2 rounded-2xl transition-colors cursor-pointer hidden sm:flex items-center justify-center ${
                 currentTab === 'settings'
-                  ? 'bg-blue-500/15 text-blue-700 dark:text-blue-400 font-bold border border-blue-500/30'
+                  ? 'os-liquid-pill text-blue-700 dark:text-blue-300 font-bold'
                   : 'hover:bg-black/5 dark:hover:bg-white/10 text-slate-900 dark:text-white'
               }`}
-              title="Settings & Currency"
+              title="Settings & Permissions"
               aria-label="Settings"
             >
               <Settings size={17} className={currentTab === 'settings' ? 'stroke-[2.5]' : 'stroke-[1.9]'} />
             </button>
           )}
 
-          {/* App Update Button - ONLY shown when update is available and NOT yet installed! */}
+          {/* App Update Button — ONLY shown when update is available and NOT yet installed */}
           {hasUpdateAvailable && !isUpdateInstalled && (
             <motion.button
               initial={{ opacity: 0, scale: 0.85 }}
@@ -199,29 +220,26 @@ export const Navbar: React.FC<NavbarProps> = ({
               whileTap={{ scale: 0.95 }}
               onClick={openUpdateModal}
               className="relative flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold cursor-pointer shadow-md shadow-blue-500/20 shrink-0 transition-all active:scale-95"
-              title={`New Update ${latestVersion} Launched (${totalSizeFormatted}) - Tap to Install`}
+              title={`New Update ${latestVersion} Ready (${totalSizeFormatted})`}
               aria-label="Download and install software update"
             >
               <ArrowUpCircle size={14} className="animate-bounce shrink-0" />
               <span className="hidden sm:inline">Update</span>
               <span className="text-[10px] font-extrabold bg-white/20 px-1.5 py-0.5 rounded-md">
-                {totalSizeFormatted}
+                {latestVersion}
               </span>
               <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 border border-white dark:border-slate-900 animate-ping" />
             </motion.button>
           )}
 
-          {/* Animated Liquid Theme Toggle with smooth day/night transitions */}
           <LiquidThemeToggle />
 
-          {/* User Account / Security Controls */}
           <div className="flex items-center gap-1 shrink-0">
-            {/* Quick Lock Vault Button */}
             {settings.enabled && (settings.pinHash || settings.credentialId) && (
               <button
                 onClick={lockApp}
                 className="p-2 rounded-2xl hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 cursor-pointer transition-colors shrink-0"
-                title="Lock Vault Now (Face ID / Fingerprint / PIN)"
+                title="Lock Vault Now"
                 aria-label="Lock Vault"
               >
                 <Lock size={16} />
@@ -237,7 +255,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               <Key size={16} />
             </button>
 
-            {/* Sign Out Button - Prominently Displayed and Always Visible on Phones and Desktops */}
             <button
               type="button"
               onClick={() => {
@@ -247,7 +264,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   logout();
                 }
               }}
-              className="p-2 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 active:bg-rose-500/30 text-rose-700 dark:text-rose-400 border border-rose-500/35 cursor-pointer transition-all active:scale-95 shrink-0 min-w-[36px] min-h-[36px] flex items-center justify-center shadow-xs"
+              className="p-2 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 active:bg-rose-500/30 text-rose-700 dark:text-rose-400 border border-rose-500/35 cursor-pointer transition-all active:scale-95 shrink-0 min-w-[38px] min-h-[38px] flex items-center justify-center shadow-xs"
               title="Sign Out of FinancialFree"
               aria-label="Sign Out of FinancialFree"
             >

@@ -1,12 +1,13 @@
 export type TransactionType = 'given' | 'returned';
 
-export type PaymentMethod = 'Cash' | 'Bank Transfer' | 'UPI' | 'Other';
+export type PaymentMethod = 'Cash' | 'Bank Transfer' | 'UPI' | 'Card' | 'Other';
 
 export type PaymentStatus = 'Pending' | 'Partially Paid' | 'Paid' | 'No Balance';
 
 export interface User {
   id: string;
   email: string;
+  account_number?: string;
   name?: string;
   phone?: string;
   role?: 'admin' | 'user';
@@ -20,6 +21,7 @@ export interface User {
 export interface PendingUser {
   id: string;
   email: string;
+  account_number?: string;
   name: string;
   phone?: string;
   role: 'admin' | 'user';
@@ -243,7 +245,7 @@ export interface AuthSession {
 export interface BackupData {
   version: string;
   export_date: string;
-  user: { email: string };
+  user: { email: string; account_number?: string };
   people: Person[];
   transactions: Transaction[];
   reminders: Reminder[];
@@ -426,4 +428,40 @@ export interface PublicShareData {
   createdAt: string;
 }
 
+export type AdminNotificationSoundType = 'notification' | 'payment-given' | 'payment-returned' | 'none';
 
+export interface AdminNotification {
+  id: string;
+  title: string;
+  body: string;
+  targetUserId: string;
+  soundType: AdminNotificationSoundType;
+  priority: 'normal' | 'high';
+  includeApkUpdate?: boolean;
+  apkDownloadUrl?: string;
+  senderName?: string;
+  senderId?: string;
+  readBy?: string[];
+  is_read?: boolean;
+  createdAt: string;
+}
+
+export interface OfflineUpdateBundle {
+  version: string;
+  buildCode: number;
+  cachedAt: string;
+  offlineReady: boolean;
+  totalSizeMB: number;
+  totalSizeFormatted: string;
+  apkDownloadUrl: string;
+  aabDownloadUrl?: string;
+  projectZipUrl?: string;
+  unlockedFeatures: Array<{
+    id: string;
+    title: string;
+    description: string;
+    badge: string;
+  }>;
+  releaseNotes: string[];
+  assetsToCache: string[];
+}

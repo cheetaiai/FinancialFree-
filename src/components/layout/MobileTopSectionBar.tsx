@@ -58,7 +58,7 @@ export const MobileTopSectionBar: React.FC<MobileTopSectionBarProps> = ({
     <div className="md:hidden sticky top-[58px] z-20 w-full px-2 pt-1 pb-2 pointer-events-auto">
       <div
         ref={containerRef}
-        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1.5 px-2 rounded-2xl liquid-glass-primary border border-white/60 dark:border-white/10 shadow-sm backdrop-blur-xl"
+        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1.5 px-2 rounded-2xl os-liquid-nav liquid-glass-specular"
         style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
       >
         {SECTIONS.map((section) => {
@@ -71,18 +71,18 @@ export const MobileTopSectionBar: React.FC<MobileTopSectionBarProps> = ({
               ref={isActive ? activeTabRef : null}
               type="button"
               onClick={() => onSelectTab(section.id)}
-              className={`relative flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer select-none whitespace-nowrap min-h-[34px] ${
+              className={`relative flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer select-none whitespace-nowrap min-h-[36px] ${
                 isActive
                   ? 'text-blue-600 dark:text-blue-300 font-bold'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              {/* Liquid-glass animated indicator moving on section */}
+              {/* OS Liquid-glass animated pill */}
               {isActive && (
                 <motion.div
                   layoutId="mobile-top-liquid-indicator"
                   transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                  className="absolute inset-0 rounded-xl bg-blue-500/15 dark:bg-white/15 border border-blue-500/30 dark:border-white/20 shadow-xs -z-10"
+                  className="absolute inset-0 rounded-xl os-liquid-pill -z-10"
                 />
               )}
 

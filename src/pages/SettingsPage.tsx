@@ -24,10 +24,7 @@ import {
   DollarSign,
   UserX,
   CloudDownload,
-  CloudUpload,
-  Smartphone,
-  Tablet,
-  Monitor
+  CloudUpload
 } from 'lucide-react';
 import { LiquidGlassCard } from '../components/ui/LiquidGlassCard';
 import { LiquidButton } from '../components/ui/LiquidButton';
@@ -36,8 +33,6 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { api } from '../lib/api';
 import { useToast } from '../context/ToastContext';
 import { useSync } from '../context/SyncContext';
-import { usePWAInstall } from '../lib/usePWAInstall';
-import { MobileAppShowcaseModal } from '../components/mobile/MobileAppShowcaseModal';
 import { BiometricSecuritySection } from '../components/settings/BiometricSecuritySection';
 import { UserProfileCard } from '../components/settings/UserProfileCard';
 import { AdminUserManagementCard } from '../components/settings/AdminUserManagementCard';
@@ -48,6 +43,7 @@ import { AudioFxSettingsCard } from '../components/settings/AudioFxSettingsCard'
 import { GoogleDriveHardwareCard } from '../components/settings/GoogleDriveHardwareCard';
 import { DevicePermissionsCard } from '../components/settings/DevicePermissionsCard';
 import { LiquidGlassVersionCard } from '../components/settings/LiquidGlassVersionCard';
+import { CacheMemoryNetworkCard } from '../components/settings/CacheMemoryNetworkCard';
 import { AppBrandFooter } from '../components/settings/AppBrandFooter';
 import { useAppUpdate } from '../context/AppUpdateContext';
 import { BackupData } from '../types';
@@ -64,14 +60,11 @@ interface SettingsPageProps {
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   onOpenWalkthrough,
   onOpenAiDrawer,
-  onLogoutRequest,
-  currentDeviceMode = 'responsive',
-  onSelectDeviceMode
+  onLogoutRequest
 }) => {
-  const { isInstallable, isInstalled, install } = usePWAInstall();
-  const [isShowcaseModalOpen, setIsShowcaseModalOpen] = useState(false);
   const { user, changePassword, logout } = useAuth();
   const { openUpdateModal } = useAppUpdate();
+  const [copiedAccountNo, setCopiedAccountNo] = useState(false);
   const [isLocalLogoutConfirmOpen, setIsLocalLogoutConfirmOpen] = useState(false);
   const { theme, setTheme } = useTheme();
   const { currency, setCurrency, formatAmount, currencyConfig, currencies } = useCurrency();
@@ -253,11 +246,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </p>
 
         {/* Navigation Tabs including dedicated Admin Management tab */}
-        <div className="flex items-center gap-2 mt-4 overflow-x-auto pb-1 scrollbar-none">
+        <div className="flex items-center gap-2 mt-4 overflow-x-auto pb-1 no-scrollbar">
           <button
             type="button"
             onClick={() => setActiveTab('all')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+            className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
               activeTab === 'all'
                 ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm'
                 : 'liquid-glass-secondary text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200/60 dark:border-white/10'
@@ -270,7 +263,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('admin')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+              className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                 activeTab === 'admin'
                   ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/25 border border-blue-400/30'
                   : 'liquid-glass-secondary text-blue-600 dark:text-blue-400 border border-blue-500/25 hover:bg-blue-500/10'
@@ -284,25 +277,25 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('security')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+            className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
               activeTab === 'security'
                 ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm'
                 : 'liquid-glass-secondary text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200/60 dark:border-white/10'
             }`}
           >
-            Security & Vault
+            Security &amp; Permissions
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('database')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+            className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
               activeTab === 'database'
                 ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm'
                 : 'liquid-glass-secondary text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200/60 dark:border-white/10'
             }`}
           >
-            Cloud Firestore Database
+            Cloud &amp; Drive Backup
           </button>
         </div>
       </div>
@@ -319,10 +312,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {/* LOCAL STORAGE PERMISSIONS & HARDWARE PERFORMANCE CARD */}
       {(activeTab === 'all' || activeTab === 'security') && <DevicePermissionsCard />}
 
+      {/* ONLINE NETWORK, DISK CACHE & LIVE MEMORY ENGINE */}
+      {(activeTab === 'all' || activeTab === 'database' || activeTab === 'security') && <CacheMemoryNetworkCard />}
+
       {/* MONTHLY SPENDING LIMIT & BUDGET ALERT SYSTEM */}
       {activeTab === 'all' && <BudgetSettingsCard />}
 
       {/* AI FINANCIAL ADVISOR & SMART COPILOT CARD */}
+      {activeTab === 'all' && (
       <LiquidGlassCard variant="primary" className="space-y-4 border border-indigo-500/30 shadow-md">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -393,11 +390,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </div>
       </LiquidGlassCard>
+      )}
 
-      {/* AUDIO FX & SOUNDSTAGE CARD (Paytm Given Money & Mixkit Taken Money Audio) */}
-      <AudioFxSettingsCard />
+      {/* AUDIO FX & SOUNDSTAGE CARD */}
+      {activeTab === 'all' && <AudioFxSettingsCard />}
 
       {/* CURRENCY SWITCHER CARD */}
+      {activeTab === 'all' && (
       <LiquidGlassCard variant="primary" className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -455,8 +454,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           })}
         </div>
       </LiquidGlassCard>
+      )}
 
       {/* Cloud Database & LocalStorage Dual Persistence Card */}
+      {(activeTab === 'all' || activeTab === 'database') && (
       <LiquidGlassCard variant="primary" className="space-y-4">
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-2.5">
@@ -564,8 +565,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         )}
       </LiquidGlassCard>
+      )}
 
       {/* Automated Cloud Backup & Manual Restore Routine Card */}
+      {(activeTab === 'all' || activeTab === 'database') && (
       <LiquidGlassCard variant="primary" className="space-y-4">
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-2.5">
@@ -638,196 +641,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </div>
       </LiquidGlassCard>
+      )}
 
       {/* Software Updates & Version Card (Over-The-Air Update Engine) */}
-      <AppUpdateSettingsCard />
+      {(activeTab === 'all' || activeTab === 'admin') && <AppUpdateSettingsCard />}
 
       {/* Hardware & Vault Storage Access (Camera & Storage Persistence) */}
-      <DeviceAccessSettingsCard />
-
-      {/* Mobile App (Android, iPhone & Tablet) Card */}
-      <LiquidGlassCard variant="primary" className="space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-500 p-0.5 shadow-md flex items-center justify-center flex-shrink-0">
-              <img
-                src="/apple-touch-icon.png"
-                alt="FinancialFree Icon"
-                className="w-full h-full object-cover rounded-[14px]"
-              />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Mobile App (Android, iPhone & Tablet)
-                </h3>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  PWA Ready
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Install as a native home-screen app with custom high-resolution icons for Android, iOS Safari, and Tablets.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <LiquidButton
-              variant="secondary"
-              size="sm"
-              onClick={() => setIsShowcaseModalOpen(true)}
-              icon={<Smartphone size={14} className="text-emerald-500" />}
-            >
-              Install App / Device Guide
-            </LiquidButton>
-
-            {isInstalled ? (
-              <span className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 flex items-center gap-1.5">
-                <CheckCircle2 size={14} />
-                <span>Installed on Device</span>
-              </span>
-            ) : (
-              <LiquidButton
-                variant="primary"
-                size="sm"
-                onClick={() => install()}
-                icon={<Download size={14} />}
-              >
-                Install App
-              </LiquidButton>
-            )}
-          </div>
-        </div>
-
-        {/* Live Icons Preview Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-          {/* Android Icon Preview */}
-          <div className="p-3.5 rounded-2xl liquid-glass-secondary border border-slate-200/60 dark:border-white/10 flex items-center gap-3">
-            <div className="w-12 h-12 rounded-full overflow-hidden p-0.5 bg-slate-900 shadow-md border border-emerald-500/30 flex-shrink-0">
-              <img
-                src="/pwa-maskable-512x512.png"
-                alt="Android Maskable Icon"
-                className="w-full h-full object-cover rounded-full"
-              />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1">
-                <span>Android Icon</span>
-                <span className="text-[10px] text-emerald-500 font-mono">192/512px</span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                Adaptive maskable safe-zone for Pixel & Galaxy
-              </p>
-            </div>
-          </div>
-
-          {/* iOS / iPhone Icon Preview */}
-          <div className="p-3.5 rounded-2xl liquid-glass-secondary border border-slate-200/60 dark:border-white/10 flex items-center gap-3">
-            <div className="w-12 h-12 rounded-[22%] overflow-hidden shadow-md border border-white/20 flex-shrink-0">
-              <img
-                src="/apple-touch-icon.png"
-                alt="Apple Touch Icon"
-                className="w-full h-full object-cover"
-              />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1">
-                <span>iPhone Icon</span>
-                <span className="text-[10px] text-blue-500 font-mono">180px PNG</span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                Apple Touch Icon for iOS Springboard
-              </p>
-            </div>
-          </div>
-
-          {/* iPad / Tablet Icon Preview */}
-          <div className="p-3.5 rounded-2xl liquid-glass-secondary border border-slate-200/60 dark:border-white/10 flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl overflow-hidden shadow-md border border-purple-500/30 flex-shrink-0">
-              <img
-                src="/pwa-512x512.png"
-                alt="Tablet High-Res Icon"
-                className="w-full h-full object-cover"
-              />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1">
-                <span>Tablet / iPad</span>
-                <span className="text-[10px] text-purple-500 font-mono">512px HD</span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                High-DPI splash and store resolution
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Live In-Browser Device Frame Simulator Controls */}
-        {onSelectDeviceMode && (
-          <div className="pt-3 border-t border-black/5 dark:border-white/5 flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 font-medium">
-              <Sparkles size={14} className="text-blue-500" />
-              <span>Simulate hardware on screen:</span>
-            </div>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <button
-                onClick={() => onSelectDeviceMode('iphone')}
-                className={`px-3 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
-                  currentDeviceMode === 'iphone'
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                <Smartphone size={13} />
-                <span>iPhone 16 Pro</span>
-              </button>
-
-              <button
-                onClick={() => onSelectDeviceMode('android')}
-                className={`px-3 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
-                  currentDeviceMode === 'android'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                <Smartphone size={13} />
-                <span>Android Pixel</span>
-              </button>
-
-              <button
-                onClick={() => onSelectDeviceMode('tablet')}
-                className={`px-3 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
-                  currentDeviceMode === 'tablet'
-                    ? 'bg-purple-600 text-white shadow-sm'
-                    : 'bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                <Tablet size={13} />
-                <span>iPad / Tablet</span>
-              </button>
-
-              <button
-                onClick={() => onSelectDeviceMode('responsive')}
-                className={`px-3 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer ${
-                  currentDeviceMode === 'responsive'
-                    ? 'bg-slate-700 text-white'
-                    : 'bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                <Monitor size={13} />
-                <span>Full Screen</span>
-              </button>
-            </div>
-          </div>
-        )}
-      </LiquidGlassCard>
+      {(activeTab === 'all' || activeTab === 'security') && <DeviceAccessSettingsCard />}
 
       {/* Biometric (WebAuthn) & Quick PIN Privacy Lock Section */}
-      <BiometricSecuritySection />
+      {(activeTab === 'all' || activeTab === 'security') && <BiometricSecuritySection />}
 
+      {(activeTab === 'all' || activeTab === 'security' || activeTab === 'database') && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Account Details & Password Card */}
+        {(activeTab === 'all' || activeTab === 'security') && (
         <LiquidGlassCard variant="primary" className="space-y-6">
           <div className="flex items-center gap-2">
             <ShieldCheck size={20} className="text-blue-500" />
@@ -836,10 +664,35 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </h3>
           </div>
 
-          <div className="p-4 rounded-2xl liquid-glass-secondary border border-slate-200/60 dark:border-white/10 space-y-2">
-            <div className="text-xs text-slate-500">Authorized Master Email</div>
-            <div className="text-sm font-bold text-slate-900 dark:text-white font-mono">
-              {user?.email || 'Financial@free.com'}
+          <div className="p-4 rounded-2xl liquid-glass-secondary border border-slate-200/60 dark:border-white/10 space-y-2.5">
+            <div>
+              <div className="text-xs text-slate-500">Unique Account Number</div>
+              <div className="flex items-center justify-between gap-2 mt-0.5">
+                <span className="text-sm font-black text-blue-600 dark:text-blue-400 font-mono tracking-wider">
+                  {user?.account_number || 'Assigning...'}
+                </span>
+                {user?.account_number && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(user.account_number || '');
+                      setCopiedAccountNo(true);
+                      showToast(`Account Number ${user.account_number} copied!`, 'success');
+                      setTimeout(() => setCopiedAccountNo(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-500/10 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 text-[11px] font-bold cursor-pointer transition-colors"
+                  >
+                    {copiedAccountNo ? <Check size={12} /> : <Copy size={12} />}
+                    <span>{copiedAccountNo ? 'Copied' : 'Copy'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="pt-2 border-t border-slate-200/50 dark:border-white/10">
+              <div className="text-xs text-slate-500">Authorized Master Email</div>
+              <div className="text-sm font-bold text-slate-900 dark:text-white font-mono">
+                {user?.email || 'Financial@free.com'}
+              </div>
             </div>
             <div className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 pt-1">
               <CheckCircle2 size={13} />
@@ -897,10 +750,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </LiquidButton>
           </form>
         </LiquidGlassCard>
+        )}
 
         {/* Right Side: Theme & Financial Rules */}
         <div className="space-y-6">
           {/* Appearance */}
+          {activeTab === 'all' && (
           <LiquidGlassCard variant="primary" className="space-y-4">
             <div className="flex items-center gap-2">
               <Sun size={20} className="text-amber-500" />
@@ -924,8 +779,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               onChange={t => setTheme(t as any)}
             />
           </LiquidGlassCard>
+          )}
 
           {/* Core Calculation Rules */}
+          {activeTab === 'all' && (
           <LiquidGlassCard variant="primary" className="space-y-4">
             <div className="flex items-center gap-2">
               <Coins size={20} className="text-emerald-500" />
@@ -953,8 +810,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </div>
             </div>
           </LiquidGlassCard>
+          )}
 
           {/* Backup Action */}
+          {(activeTab === 'all' || activeTab === 'database') && (
           <LiquidGlassCard variant="secondary" className="p-5 flex items-center justify-between gap-4 flex-wrap">
             <div>
               <div className="text-sm font-bold text-slate-900 dark:text-white">
@@ -990,10 +849,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </LiquidButton>
             </div>
           </LiquidGlassCard>
+          )}
         </div>
+      </div>
+      )}
 
-        {/* ACCOUNT SESSION & SIGN OUT CARD (LAST SETTINGS SECTION) */}
-        <LiquidGlassCard variant="primary" glowColor="rgba(244, 63, 94, 0.2)" className="space-y-4 border border-rose-500/25 shadow-xl relative overflow-hidden">
+      {/* ACCOUNT SESSION & SIGN OUT CARD (LAST SETTINGS SECTION) */}
+      <LiquidGlassCard variant="primary" glowColor="rgba(244, 63, 94, 0.2)" className="space-y-4 border border-rose-500/25 shadow-xl relative overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-rose-600 via-red-600 to-amber-500 p-0.5 shadow-lg shadow-rose-500/20 flex items-center justify-center shrink-0">
@@ -1057,7 +919,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     </span>
                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-gradient-to-r from-blue-500/20 via-indigo-500/20 to-teal-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/40 shadow-xs backdrop-blur-md flex items-center gap-1.5">
                       <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-ping" />
-                      v6.0.1 Pro • 6.0 GB Engine
+                      v6.4.4 Pro • 6.0 GB Engine
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -1091,7 +953,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 pt-3 border-t border-slate-200/50 dark:border-white/10 text-[10px]">
               <div className="p-2 rounded-xl bg-white/40 dark:bg-white/5 border border-white/20 dark:border-white/5 flex flex-col">
                 <span className="text-slate-400 uppercase tracking-wider font-bold text-[9px]">Build Version</span>
-                <span className="font-black text-slate-800 dark:text-slate-200 font-mono mt-0.5">v6.0.1.0-release</span>
+                <span className="font-black text-slate-800 dark:text-slate-200 font-mono mt-0.5">v6.4.4-release</span>
               </div>
               <div className="p-2 rounded-xl bg-white/40 dark:bg-white/5 border border-white/20 dark:border-white/5 flex flex-col">
                 <span className="text-slate-400 uppercase tracking-wider font-bold text-[9px]">Storage Engine</span>
@@ -1114,12 +976,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </LiquidGlassCard>
 
-        {/* LAST SETTINGS CARD: LIQUID-GLASS v.6.5.4.0 VERSION & ADMIN DIAGNOSTICS CARD */}
-        <LiquidGlassVersionCard />
+        {/* LAST SETTINGS CARD: LIQUID-GLASS v.6.4.3 VERSION & ADMIN DIAGNOSTICS CARD */}
+        {(activeTab === 'all' || activeTab === 'admin') && <LiquidGlassVersionCard />}
 
         {/* PAYTM-STYLE LEGAL POLICIES & BRAND FOOTER (LAST SPACE IN SETTINGS) */}
         <AppBrandFooter />
-      </div>
 
       {/* Confirmation Dialog for Local Sign Out */}
       <ConfirmDialog
@@ -1156,13 +1017,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         confirmText="Yes, Restore from Cloud"
         isDestructive={false}
         isLoading={isRestoring}
-      />
-      {/* Mobile App & Icons Showcase Modal */}
-      <MobileAppShowcaseModal
-        isOpen={isShowcaseModalOpen}
-        onClose={() => setIsShowcaseModalOpen(false)}
-        currentDeviceMode={currentDeviceMode}
-        onSelectDeviceMode={onSelectDeviceMode}
       />
     </div>
   );

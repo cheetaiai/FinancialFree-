@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
 import { db } from './db';
-import { firestoreRest } from './firestore';
+import { firestoreRest, firebaseConfig } from './firestore';
 import {
   generateFinancialInsights,
   draftReminderMessage,
@@ -81,6 +81,44 @@ apiRouter.get('/download-android-project', (req: Request, res: Response) => {
     res.sendFile(zipPath);
   } else {
     res.status(404).json({ error: 'Android Studio project package not found.' });
+  }
+});
+
+function resolveDistArtifact(extension: '.apk' | '.aab'): string | null {
+  const distDir = path.resolve(process.cwd(), 'apk', 'dist');
+  if (!fs.existsSync(distDir)) return null;
+  const preferred = extension === '.apk'
+    ? path.join(distDir, 'financial-free-v6.4.4-release.apk')
+    : path.join(distDir, 'financial-free-v6.4.4-release.aab');
+  if (fs.existsSync(preferred)) return preferred;
+
+  const files = fs.readdirSync(distDir).filter((f) => f.endsWith(extension));
+  if (files.length === 0) return null;
+  const releaseMatch = files.find((f) => f.includes('release')) || files[0];
+  return path.join(distDir, releaseMatch);
+}
+
+// Download built signed Android APK
+apiRouter.get('/download-apk', (req: Request, res: Response) => {
+  const apkPath = resolveDistArtifact('.apk');
+  if (apkPath && fs.existsSync(apkPath)) {
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(apkPath)}"`);
+    res.sendFile(apkPath);
+  } else {
+    res.status(404).json({ error: 'Android APK binary not built yet. Download the Android Studio project ZIP instead.' });
+  }
+});
+
+// Download built signed Android App Bundle (AAB)
+apiRouter.get('/download-aab', (req: Request, res: Response) => {
+  const aabPath = resolveDistArtifact('.aab');
+  if (aabPath && fs.existsSync(aabPath)) {
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(aabPath)}"`);
+    res.sendFile(aabPath);
+  } else {
+    res.status(404).json({ error: 'Android AAB bundle not built yet.' });
   }
 });
 
@@ -235,16 +273,18 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
 apiRouter.post('/auth/forgot-password', async (req: Request, res: Response) => {
   try {
     const { email } = req.body;
-    if (!email || !email.trim()) {
+    if (typeof email !== 'string' || !email.trim()) {
       return res.status(400).json({ error: 'Email address is required' });
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const code = db.createVerificationCode(cleanEmail, 'reset_password');
+    const { code, token } = db.createVerificationCode(cleanEmail, 'reset_password');
+    const resetPath = `/?resetToken=${encodeURIComponent(token)}&email=${encodeURIComponent(cleanEmail)}`;
     res.json({
       success: true,
-      message: `A 6-digit verification code has been dispatched to ${cleanEmail}.`,
-      code // Provided in preview so administrators can immediately verify password recovery
+      message: `Password reset link and 6-digit verification code dispatched to ${cleanEmail}.`,
+      code,
+      resetPath
     });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to process forgot password request' });
@@ -411,12 +451,30 @@ apiRouter.patch('/admin/users/:id/role', requireAdmin, (req: Request, res: Respo
 
 apiRouter.post('/auth/reset-password', (req: Request, res: Response) => {
   try {
-    const { email, code, newPassword } = req.body;
-    if (!email || !code || !newPassword) {
-      return res.status(400).json({ error: 'Email, 6-digit verification code, and new password are required' });
+    const { email, code, resetToken, token, newPassword } = req.body;
+    const effectiveResetToken =
+      typeof resetToken === 'string' && resetToken.trim()
+        ? resetToken.trim()
+        : typeof token === 'string' && token.trim()
+        ? token.trim()
+        : '';
+    if (typeof newPassword !== 'string' || !newPassword) {
+      return res.status(400).json({ error: 'New password is required' });
     }
 
-    const result = db.resetPasswordWithCode(email, code, newPassword);
+    let result: { success: boolean; message: string };
+    if (effectiveResetToken) {
+      result = db.resetPasswordWithToken(
+        effectiveResetToken,
+        newPassword,
+        typeof email === 'string' ? email : undefined
+      );
+    } else if (typeof email === 'string' && email.trim() && typeof code === 'string' && code.trim()) {
+      result = db.resetPasswordWithCode(email.trim(), code.trim(), newPassword);
+    } else {
+      return res.status(400).json({ error: 'Email, reset link token or 6-digit verification code, and new password are required' });
+    }
+
     if (!result.success) {
       return res.status(400).json({ error: result.message });
     }
@@ -444,11 +502,13 @@ apiRouter.put('/auth/profile', requireAuth, (req: Request, res: Response) => {
 apiRouter.post('/auth/send-verification-code', requireAuth, (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
-    const code = db.createVerificationCode(user.email, 'verify_email');
+    const { code, token } = db.createVerificationCode(user.email, 'verify_email');
+    const verificationPath = `/?verifyEmailToken=${encodeURIComponent(token)}&email=${encodeURIComponent(user.email)}`;
     res.json({
       success: true,
-      message: `A 6-digit verification code has been dispatched to ${user.email}.`,
-      code
+      message: `Verification link and 6-digit code dispatched to ${user.email}.`,
+      code,
+      verificationPath
     });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to send verification code' });
@@ -458,9 +518,18 @@ apiRouter.post('/auth/send-verification-code', requireAuth, (req: Request, res: 
 apiRouter.post('/auth/verify-email', requireAuth, (req: Request, res: Response) => {
   try {
     const userId = (req as any).user.id;
-    const { code } = req.body;
-    if (!code) {
-      return res.status(400).json({ error: 'Verification code is required' });
+    const { code, token } = req.body;
+
+    if (typeof token === 'string' && token.trim()) {
+      const result = db.verifyEmailWithToken(token.trim(), (req as any).user.email);
+      if (!result.success) {
+        return res.status(400).json({ error: result.message });
+      }
+      return res.json(result);
+    }
+
+    if (typeof code !== 'string' || !code.trim()) {
+      return res.status(400).json({ error: 'Verification code or link token is required' });
     }
 
     const result = db.verifyEmailWithCode(userId, code);
@@ -474,14 +543,61 @@ apiRouter.post('/auth/verify-email', requireAuth, (req: Request, res: Response) 
   }
 });
 
-apiRouter.post('/auth/firebase-login', (req: Request, res: Response) => {
+apiRouter.post('/auth/verify-email-link', (req: Request, res: Response) => {
   try {
-    const { uid, email, displayName } = req.body;
-    if (!uid) {
-      return res.status(400).json({ error: 'Firebase UID is required' });
+    const { token, email } = req.body;
+    if (typeof token !== 'string' || !token.trim()) {
+      return res.status(400).json({ error: 'Verification link token is required' });
+    }
+    const result = db.verifyEmailWithToken(
+      token.trim(),
+      typeof email === 'string' ? email : undefined
+    );
+    if (!result.success) {
+      return res.status(400).json({ error: result.message });
+    }
+    res.json(result);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to verify email via link' });
+  }
+});
+
+apiRouter.post('/auth/firebase-login', async (req: Request, res: Response) => {
+  try {
+    const { idToken, displayName } = req.body;
+    if (!idToken || typeof idToken !== 'string' || !idToken.trim()) {
+      return res.status(401).json({ error: 'Valid Firebase ID token is required for Google/Firebase sign-in.' });
     }
 
-    const authResult = db.loginWithFirebase({ uid, email, displayName });
+    const apiKey = process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || firebaseConfig.apiKey;
+    if (!apiKey) {
+      return res.status(503).json({ error: 'Firebase verification API key is not configured on the server.' });
+    }
+
+    const verifyRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: idToken.trim() })
+      }
+    );
+
+    if (!verifyRes.ok) {
+      return res.status(401).json({ error: 'Invalid or expired Firebase ID token.' });
+    }
+
+    const verifyData: any = await verifyRes.json();
+    const fbUser = Array.isArray(verifyData?.users) ? verifyData.users[0] : null;
+    if (!fbUser || !fbUser.localId) {
+      return res.status(401).json({ error: 'Firebase account could not be verified.' });
+    }
+
+    const authResult = db.loginWithFirebase({
+      uid: fbUser.localId,
+      email: fbUser.email || null,
+      displayName: fbUser.displayName || displayName || null
+    });
     res.json(authResult);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Firebase login error' });
@@ -840,8 +956,8 @@ apiRouter.get('/database/status', requireAuth, (req: Request, res: Response) => 
     res.json({
       status: 'online',
       provider: 'Cloud Firestore & Local Mirror',
-      projectId: 'financialfree-c171e',
-      databaseId: '(default)',
+      projectId: firebaseConfig.projectId || 'financialfreestudio',
+      databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
       isCloudSynced: status.isCloudSynced,
       peopleCount: status.peopleCount,
       txCount: status.txCount
@@ -1350,10 +1466,10 @@ function getAppUpdatePayload() {
   const totalSizeMB = 6144;
 
   return {
-    currentVersion: 'v.6.0.0',
-    latestVersion: 'v.6.0.1.0',
-    releaseDate: '2026-11-10',
-    releaseTitle: 'FinancialFree Enterprise v.6.0.1 (6.0 GB) — 2s Dual-Design 404 Recovery, AI Packaging & MRP Auto-Add, and Cloud Vault Hardening',
+    currentVersion: 'v.6.4.3',
+    latestVersion: 'v.6.4.4',
+    releaseDate: '2026-12-01',
+    releaseTitle: 'Financial Free Enterprise v.6.4.4 (6.0 GB) — Online + Bundled Cache & Memory Engine, Clean Splash Branding & Signed APK/AAB',
     isAvailable: true,
     totalBytes,
     totalSizeMB,
@@ -1362,31 +1478,31 @@ function getAppUpdatePayload() {
     files: analyzedFiles,
     advantages: [
       {
-        title: '2-Second Alternating Dual 404 Engine',
-        desc: 'Dynamic 2-second dual UI switching between Advanced Network and Cat Helper 404 designs with live ping and reconnect.'
+        title: 'Online Network + Bundled Disk/Memory Cache',
+        desc: 'Hybrid WebViewAssetLoader offline bundle paired with native Android LruCache, Cache Storage manager, and live network ping.'
       },
       {
-        title: 'AI Product Label & MRP Auto-Add',
-        desc: 'Scan FMCG front/back product packaging, MRP, brand, net quantity, expiry, and instantly store to Firebase without data loss.'
+        title: 'Clean Logo + Animated Financial Free Launch',
+        desc: 'Updated splash animation displaying the Financial Free emblem and kinetic wordmark cleanly.'
       },
       {
-        title: 'Firebase Vault Field Sanitation',
-        desc: 'Automatic undefined field sanitization preventing Firestore write rejections and guaranteeing permanent persistence.'
+        title: 'Native Permissions & Notification Bridge',
+        desc: 'Direct Android Camera, Microphone, Notification, Clipboard, and Media Storage checks with 1-tap App Settings recovery.'
       },
       {
         title: '6.0 GB Ultra Turbo Engine',
         desc: 'Expanded 6.0 GB high-throughput persistent data buffer with zero latency memory architecture and instant atomic writes.'
       },
       {
-        title: 'Universal Contrast & Medium Geometry',
-        desc: 'Ergonomic medium-sized buttons with pitch black text in light mode and luminescent white in dark mode.'
+        title: 'Financial Free v6.4.4 APK & AAB Packages',
+        desc: 'Updated Financial Free v6.4.4 (Build 60404) release APK & AAB binaries with offline assets and APK update notifications.'
       }
     ],
     releaseNotes: [
-      'Official v.6.0.1 Release: 2-second dual-design 404 recovery cycling between Advanced Network and Cat Helper UIs.',
-      'AI Product Pack & MRP Scanner: Instant extraction of Brand, MRP, Net Qty, Expiry, and Batch with 1-Tap Auto-Add directly to Firebase.',
-      'Cloud Vault Hardening: Strict undefined-field sanitization preventing Firestore serialization drops.',
-      'High-Contrast Theme Sync: Pure black typography on light backgrounds and crisp white typography on dark backgrounds.'
+      'Official v.6.4.4 Release: Renamed APK & AAB builds to Financial Free with bundled offline web cache & WebViewAssetLoader.',
+      'Splash Upgrade: Removed Secure F shield crest; displays clean Financial Free logo and wordmark animation.',
+      'Online + Cache + Memory Engine: Live network latency monitor, Web & Android cache management, and LruCache memory stats.',
+      '4GB/6GB RAM Optimization: GPU-composited card entrance physics with automatic low-RAM shader throttling.'
     ]
   };
 }
@@ -1416,11 +1532,135 @@ apiRouter.post('/app-update/acknowledge', (req: Request, res: Response) => {
   try {
     res.json({
       success: true,
-      message: 'App version v.6.0.1.0 acknowledged as installed.',
+      message: 'App version v.6.4.4 acknowledged as installed.',
       timestamp: new Date().toISOString()
     });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to acknowledge app update' });
+  }
+});
+
+// Offline Software Update Bundle (pre-cached locally for offline completion + Android APK distribution)
+apiRouter.get('/app-update/offline-bundle', (req: Request, res: Response) => {
+  try {
+    const info = getAppUpdatePayload();
+    res.json({
+      version: info.latestVersion || 'v.6.4.4',
+      buildCode: 60404,
+      cachedAt: new Date().toISOString(),
+      offlineReady: true,
+      totalSizeMB: info.totalSizeMB,
+      totalSizeFormatted: info.totalSizeFormatted,
+      apkDownloadUrl: '/api/download-apk',
+      aabDownloadUrl: '/api/download-aab',
+      projectZipUrl: '/api/download-android-project',
+      unlockedFeatures: [
+        {
+          id: 'os-liquid-glass-nav',
+          title: 'OS-Style Real Liquid-Glass Navigation',
+          description: '120 FPS specular frosted navigation bars, floating capsule switcher, and thumb-zone Android dock.',
+          badge: 'v.6.4.4 UI'
+        },
+        {
+          id: 'funny-audio-fx',
+          title: 'Custom Funny Payment FX (Faaah & Duck Toy)',
+          description: 'Faaah sound when lending money out and Duck Toy sound when recovering money back.',
+          badge: 'Audio FX'
+        },
+        {
+          id: 'skeleton-loading',
+          title: 'Liquid Shimmer Skeleton Loaders',
+          description: 'Fluid shimmer placeholders during app updates, balance changes, and Gemini Vision scans.',
+          badge: 'Smooth UX'
+        },
+        {
+          id: 'admin-push-hub',
+          title: 'Admin Notification Broadcast Hub',
+          description: 'Send real in-app and OS alerts with custom chimes or Android APK update links directly to users.',
+          badge: 'Admin Live'
+        },
+        {
+          id: 'ai-mrp-batch-pro',
+          title: 'AI Back-Label & MRP Pro Auto-Scanner',
+          description: '1-Tap Product Packaging & MRP extraction synced automatically to Cloud Firestore & Phone Vault.',
+          badge: 'Gemini Vision'
+        }
+      ],
+      releaseNotes: info.releaseNotes,
+      assetsToCache: [
+        '/',
+        '/manifest.webmanifest',
+        '/pwa-192x192.png',
+        '/pwa-512x512.png',
+        '/assets/aistudio/faaah_c8b03ff0.mp3',
+        '/assets/aistudio/duck-toy-sound_bcbc2386.mp3',
+        '/sounds/paytm_payment_given.wav',
+        '/sounds/mixkit_money_taken.wav',
+        '/sounds/new_person_welcome.wav'
+      ]
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to build offline update bundle' });
+  }
+});
+
+// ================= ADMIN BROADCAST & USER NOTIFICATION ROUTES =================
+apiRouter.post('/admin/notifications', requireAdmin, (req: Request, res: Response) => {
+  try {
+    const adminUser = (req as any).user;
+    const { title, body, targetUserId, soundType, priority, includeApkUpdate } = req.body || {};
+
+    if (!title || typeof title !== 'string' || title.trim().length < 2) {
+      return res.status(400).json({ error: 'Notification title is required (minimum 2 characters).' });
+    }
+    if (!body || typeof body !== 'string' || body.trim().length < 2) {
+      return res.status(400).json({ error: 'Notification message body is required (minimum 2 characters).' });
+    }
+
+    const allowedSounds = ['notification', 'payment-given', 'payment-returned', 'none'];
+    const safeSound = allowedSounds.includes(soundType) ? soundType : 'notification';
+    const safePriority = priority === 'high' ? 'high' : 'normal';
+    const safeTarget = typeof targetUserId === 'string' && targetUserId.trim() ? targetUserId.trim() : 'all';
+
+    const notification = db.createAdminNotification({
+      title,
+      body,
+      targetUserId: safeTarget,
+      soundType: safeSound,
+      priority: safePriority,
+      includeApkUpdate: Boolean(includeApkUpdate),
+      apkDownloadUrl: '/api/download-apk',
+      senderName: adminUser?.name || adminUser?.email || 'FinancialFree Admin',
+      senderId: adminUser?.id
+    });
+
+    res.status(201).json({ success: true, notification });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to send notification' });
+  }
+});
+
+apiRouter.get('/notifications', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    const notifications = await db.getNotificationsForUser(user.id);
+    res.json({ notifications });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to fetch notifications' });
+  }
+});
+
+apiRouter.post('/notifications/:id/read', requireAuth, (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    const { id } = req.params;
+    if (!id) {
+      return res.status(400).json({ error: 'Notification ID is required' });
+    }
+    const ok = db.markNotificationRead(id, user.id);
+    res.json({ success: ok });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to mark notification read' });
   }
 });
 
