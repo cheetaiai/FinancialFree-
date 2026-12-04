@@ -55,7 +55,7 @@ export const MobileTopSectionBar: React.FC<MobileTopSectionBarProps> = ({
   }, [currentTab]);
 
   return (
-    <div className="md:hidden sticky top-[58px] z-20 w-full px-2 pt-1 pb-2 pointer-events-auto">
+    <div className="md:hidden sticky top-[calc(58px+env(safe-area-inset-top,0px))] z-20 w-full px-2 pt-1 pb-2 pointer-events-auto">
       <div
         ref={containerRef}
         className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1.5 px-2 rounded-2xl os-liquid-nav liquid-glass-specular"
@@ -71,9 +71,9 @@ export const MobileTopSectionBar: React.FC<MobileTopSectionBarProps> = ({
               ref={isActive ? activeTabRef : null}
               type="button"
               onClick={() => onSelectTab(section.id)}
-              className={`relative flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer select-none whitespace-nowrap min-h-[36px] ${
+              className={`android-ripple relative flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer select-none whitespace-nowrap min-h-[36px] ${
                 isActive
-                  ? 'text-blue-600 dark:text-blue-300 font-bold'
+                  ? 'text-emerald-700 dark:text-emerald-300 font-bold'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -88,7 +88,7 @@ export const MobileTopSectionBar: React.FC<MobileTopSectionBarProps> = ({
 
               <Icon
                 size={14}
-                className={isActive ? 'text-blue-600 dark:text-blue-400 stroke-[2.4]' : 'text-slate-400 dark:text-slate-500'}
+                className={isActive ? 'text-emerald-600 dark:text-emerald-400 stroke-[2.4]' : 'text-slate-400 dark:text-slate-500'}
               />
               <span>{section.label}</span>
             </button>

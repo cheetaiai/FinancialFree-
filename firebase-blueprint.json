@@ -2,16 +2,28 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "Authorized master user",
+      "description": "Authenticated FinancialFree user account",
       "type": "object",
       "properties": {
+        "id": { "type": "string" },
         "email": { "type": "string" },
-        "created_at": { "type": "string" }
-      }
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "upi_id": { "type": "string" },
+        "account_number": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "user"] },
+        "email_verified": { "type": "boolean" },
+        "approval_status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "mfa_enabled": { "type": "boolean" },
+        "firebase_uid": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["email", "role", "created_at"]
     },
     "Person": {
       "title": "Person",
-      "description": "Borrower contact with lending balance",
+      "description": "Counterparty or borrower contact in lending ledger",
       "type": "object",
       "properties": {
         "user_id": { "type": "string" },
@@ -25,7 +37,7 @@
         "created_at": { "type": "string" },
         "updated_at": { "type": "string" }
       },
-      "required": ["full_name"]
+      "required": ["user_id", "full_name"]
     },
     "Transaction": {
       "title": "Transaction",
@@ -42,12 +54,13 @@
         "year": { "type": "number" },
         "financial_year": { "type": "string" },
         "payment_method": { "type": "string" },
+        "category": { "type": "string" },
         "purpose": { "type": "string" },
         "notes": { "type": "string" },
         "created_at": { "type": "string" },
         "updated_at": { "type": "string" }
       },
-      "required": ["person_id", "transaction_type", "amount", "transaction_date"]
+      "required": ["user_id", "person_id", "transaction_type", "amount", "transaction_date"]
     },
     "Reminder": {
       "title": "Reminder",
@@ -63,7 +76,7 @@
         "created_at": { "type": "string" },
         "updated_at": { "type": "string" }
       },
-      "required": ["person_id", "reminder_date", "status"]
+      "required": ["user_id", "person_id", "reminder_date", "status"]
     },
     "ShoppingSpend": {
       "title": "ShoppingSpend",
@@ -73,36 +86,129 @@
         "id": { "type": "string" },
         "user_id": { "type": "string" },
         "title": { "type": "string" },
-        "store_name": { "type": "string" },
+        "merchant": { "type": "string" },
         "category": { "type": "string" },
         "amount": { "type": "number" },
         "mrp": { "type": "number" },
-        "quantity": { "type": "number" },
-        "ai_verified": { "type": "boolean" },
-        "notes": { "type": "string" },
-        "image_data": { "type": "string" },
-        "spend_date": { "type": "string" },
+        "date": { "type": "string" },
         "created_at": { "type": "string" },
         "updated_at": { "type": "string" }
       },
-      "required": ["id", "title", "amount", "spend_date"]
+      "required": ["id", "user_id", "title", "amount", "date"]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "Tracked payment request with expiration and UPI handoff status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "reference": { "type": "string" },
+        "user_id": { "type": "string" },
+        "person_id": { "type": "string" },
+        "recipient_name": { "type": "string" },
+        "recipient_upi_id": { "type": "string" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["Pending", "Processing", "Completed", "Cancelled", "Expired", "Failed", "Unverified"] },
+        "share_id": { "type": "string" },
+        "expires_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["id", "reference", "user_id", "recipient_name", "amount", "status", "expires_at"]
+    },
+    "PublicShare": {
+      "title": "PublicShare",
+      "description": "Sanitized expiring share link summary without private credentials",
+      "type": "object",
+      "properties": {
+        "shareId": { "type": "string" },
+        "kind": { "type": "string" },
+        "userId": { "type": "string" },
+        "personName": { "type": "string" },
+        "netBalance": { "type": "number" },
+        "currency": { "type": "string" },
+        "expiresAt": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["shareId", "personName", "currency", "createdAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Categorized user or broadcast notification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "category": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "priority": { "type": "string", "enum": ["normal", "high"] },
+        "destinationScreen": { "type": "string" },
+        "readBy": { "type": "array" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "title", "body", "targetUserId", "createdAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Administrative action audit trail",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "actor_id": { "type": "string" },
+        "actor_email": { "type": "string" },
+        "action": { "type": "string" },
+        "target_type": { "type": "string" },
+        "target_id": { "type": "string" },
+        "summary": { "type": "string" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["id", "actor_id", "action", "created_at"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User support issue ticket",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "user_id": { "type": "string" },
+        "user_email": { "type": "string" },
+        "subject": { "type": "string" },
+        "category": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "in_review", "resolved"] },
+        "created_at": { "type": "string" }
+      },
+      "required": ["id", "user_id", "subject", "status"]
+    },
+    "CrashReport": {
+      "title": "CrashReport",
+      "description": "Client runtime error or crash telemetry report",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "app_version": { "type": "string" },
+        "platform": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved"] },
+        "created_at": { "type": "string" }
+      },
+      "required": ["id", "app_version", "platform", "message", "status"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "entity": "User"
-    },
-    "/people/{personId}": {
-      "entity": "Person"
-    },
-    "/transactions/{transactionId}": {
-      "entity": "Transaction"
-    },
-    "/reminders/{reminderId}": {
-      "entity": "Reminder"
-    },
-    "/shopping/{spendId}": {
-      "entity": "ShoppingSpend"
-    }
+    "/users/{userId}": { "entity": "User" },
+    "/people/{personId}": { "entity": "Person" },
+    "/transactions/{transactionId}": { "entity": "Transaction" },
+    "/reminders/{reminderId}": { "entity": "Reminder" },
+    "/shopping/{spendId}": { "entity": "ShoppingSpend" },
+    "/payment_requests/{requestId}": { "entity": "PaymentRequest" },
+    "/public_shares/{shareId}": { "entity": "PublicShare" },
+    "/app_notifications/{notifId}": { "entity": "AppNotification" },
+    "/admin_audit_logs/{logId}": { "entity": "AdminAuditLog" },
+    "/support_tickets/{ticketId}": { "entity": "SupportTicket" },
+    "/crash_reports/{reportId}": { "entity": "CrashReport" }
   }
 }

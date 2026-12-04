@@ -324,7 +324,7 @@ export const AppLegalPoliciesModal: React.FC<AppLegalPoliciesModalProps> = ({
                   <span>Admin Mechanics & Enterprise System Architecture</span>
                 </h4>
                 <p className="text-xs text-slate-700 dark:text-slate-300">
-                  Underlying administrative protocols, pipeline verification, and security boundaries powering FinancialFree v.6.5.4.0.
+                  Underlying administrative protocols, pipeline verification, and security boundaries powering FinancialFree v6.5.0.
                 </p>
               </div>
 
@@ -355,7 +355,7 @@ export const AppLegalPoliciesModal: React.FC<AppLegalPoliciesModalProps> = ({
                     <span>Tri-Tier Vault & Offline Buffer</span>
                   </div>
                   <p className="text-slate-600 dark:text-slate-400">
-                    6.0 GB allocated cache buffer with instant atomic writes to prevent data loss on unexpected power cuts, browser crashes, or network loss.
+                    Local-first offline cache buffer with atomic writes to prevent data loss on unexpected power cuts, browser crashes, or network loss.
                   </p>
                 </div>
 
@@ -376,7 +376,7 @@ export const AppLegalPoliciesModal: React.FC<AppLegalPoliciesModalProps> = ({
         {/* Modal Footer */}
         <div className="px-5 py-3.5 sm:px-7 border-t border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-slate-950/60 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-400">
-            <span>FinancialFree v.6.5.4.0</span>
+            <span>FinancialFree v6.5.0</span>
             <span>•</span>
             <span className="text-emerald-600 dark:text-emerald-400">🇮🇳 Crafted & Owned by India</span>
           </div>

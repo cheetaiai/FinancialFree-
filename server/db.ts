@@ -1,7 +1,26 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { Person, Transaction, Reminder, User, DashboardSummary, MonthlyAnalytics, YearlyAnalytics, FinancialYearAnalytics, BackupData, AdminNotification } from '../src/types';
+import {
+  Person,
+  Transaction,
+  Reminder,
+  User,
+  DashboardSummary,
+  MonthlyAnalytics,
+  YearlyAnalytics,
+  FinancialYearAnalytics,
+  BackupData,
+  AdminNotification,
+  NotificationCategory,
+  PublicShareKind,
+  PaymentRequest,
+  PaymentRequestStatus,
+  AdminAuditLog,
+  CrashReport,
+  SupportTicket,
+  AdminOverviewMetrics
+} from '../src/types';
 import { firestoreRest } from './firestore';
 
 export interface UserRecord {
@@ -10,10 +29,13 @@ export interface UserRecord {
   account_number?: string;
   name?: string;
   phone?: string;
+  upi_id?: string;
   role?: 'admin' | 'user';
   email_verified?: boolean;
   approval_status?: 'pending' | 'approved' | 'rejected';
   avatar_url?: string;
+  mfa_enabled?: boolean;
+  firebase_uid?: string;
   password_hash: string;
   salt: string;
   created_at: string;
@@ -30,15 +52,21 @@ export interface VerificationCodeRecord {
 
 export interface PublicShareRecord {
   shareId: string;
+  kind?: PublicShareKind;
   userId?: string;
   personId?: string;
   personName: string;
+  recipientName?: string;
+  upiId?: string;
+  referenceCode?: string;
   totalGiven: number;
   totalReturned: number;
   netBalance: number;
   currency: string;
   status: 'receivable' | 'payable' | 'settled';
   note?: string;
+  expiresAt?: string;
+  isExpired?: boolean;
   transactions: Array<{
     id?: string;
     date: string;
@@ -60,6 +88,10 @@ interface DatabaseSchema {
   shopping_spends?: any[];
   public_shares?: PublicShareRecord[];
   notifications?: AdminNotification[];
+  payment_requests?: PaymentRequest[];
+  audit_logs?: AdminAuditLog[];
+  crash_reports?: CrashReport[];
+  support_tickets?: SupportTicket[];
 }
 
 function getDatabaseFilePaths(): Array<{ dir: string; file: string }> {
@@ -79,23 +111,38 @@ function getDatabaseFilePaths(): Array<{ dir: string; file: string }> {
   return paths;
 }
 
-// Helper to hash password
+// Helper to hash passwords securely using Node scrypt while remaining backward-compatible with legacy pbkdf2 hashes
 export function hashPassword(password: string, salt?: string): { hash: string; salt: string } {
   const currentSalt = salt || crypto.randomBytes(16).toString('hex');
-  const hash = crypto.pbkdf2Sync(password, currentSalt, 1000, 64, 'sha512').toString('hex');
-  return { hash, salt: currentSalt };
+  const derived = crypto.scryptSync(password, currentSalt, 64).toString('hex');
+  return { hash: `scrypt:${derived}`, salt: currentSalt };
 }
 
 export function verifyPassword(password: string, hash: string, salt: string): boolean {
   try {
+    if (!password || !hash || !salt) return false;
+    if (hash.startsWith('scrypt:')) {
+      const expectedHex = hash.slice('scrypt:'.length);
+      const derivedHex = crypto.scryptSync(password, salt, 64).toString('hex');
+      const a = Buffer.from(expectedHex, 'hex');
+      const b = Buffer.from(derivedHex, 'hex');
+      return a.length === b.length && crypto.timingSafeEqual(a, b);
+    }
     const checkHash = crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512').toString('hex');
-    return checkHash === hash;
+    const a = Buffer.from(hash, 'hex');
+    const b = Buffer.from(checkHash, 'hex');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
   } catch {
     return false;
   }
 }
 
-const SESSION_SECRET = process.env.SESSION_SECRET || 'financialfree_master_jwt_secret_2026_safe';
+const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET = process.env.SESSION_SECRET || process.env.ADMIN_SETUP_KEY || `ff_${firebaseConfigProjectSeed()}_${EPHEMERAL_FALLBACK_SECRET}`;
+
+function firebaseConfigProjectSeed(): string {
+  return process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || 'financialfreestudio';
+}
 
 export function createSignedToken(userId: string, email: string): string {
   const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -154,7 +201,11 @@ class DatabaseService {
     reminders: [],
     shopping_spends: [],
     public_shares: [],
-    notifications: []
+    notifications: [],
+    payment_requests: [],
+    audit_logs: [],
+    crash_reports: [],
+    support_tickets: []
   };
 
   private sessions: Map<string, { userId: string; email: string; expiresAt: number }> = new Map();
@@ -192,7 +243,11 @@ class DatabaseService {
                 reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
                 shopping_spends: Array.isArray(parsed.shopping_spends) ? parsed.shopping_spends : [],
                 public_shares: Array.isArray(parsed.public_shares) ? parsed.public_shares : [],
-                notifications: Array.isArray(parsed.notifications) ? parsed.notifications : []
+                notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+                payment_requests: Array.isArray(parsed.payment_requests) ? parsed.payment_requests : [],
+                audit_logs: Array.isArray(parsed.audit_logs) ? parsed.audit_logs : [],
+                crash_reports: Array.isArray(parsed.crash_reports) ? parsed.crash_reports : [],
+                support_tickets: Array.isArray(parsed.support_tickets) ? parsed.support_tickets : []
               };
               break;
             }
@@ -447,18 +502,31 @@ class DatabaseService {
       account_number: accountNumber,
       name: user.name || user.email.split('@')[0],
       phone: user.phone || '',
+      upi_id: user.upi_id || '',
       role: user.role || 'user',
       email_verified: !!user.email_verified,
       approval_status: user.approval_status || 'approved',
       avatar_url: user.avatar_url,
+      mfa_enabled: Boolean(user.mfa_enabled),
+      firebase_uid: user.firebase_uid,
       created_at: user.created_at,
       updated_at: user.updated_at,
       ...overrides
     };
   }
 
+  private getAdminAliases(): string[] {
+    return [
+      'startup.cheetaiaistudio.com@gmail.com',
+      'financifinancial@free.com',
+      'financial@free.com',
+      'financialfree@com',
+      'noorjahan77027@gmail.com'
+    ];
+  }
+
   private ensureAdminCredentials() {
-    const auth = hashPassword('FinancialFree@321');
+    const envSetupKey = (process.env.ADMIN_SETUP_KEY || '').trim();
     const adminDefs = [
       {
         id: 'usr_admin_cheeta',
@@ -493,8 +561,8 @@ class DatabaseService {
     const updatedUsers: UserRecord[] = [];
 
     for (const def of adminDefs) {
-      const existingUser = this.data.users.find(u => 
-        u.id === def.id || 
+      const existingUser = this.data.users.find(u =>
+        u.id === def.id ||
         def.aliases.some(alias => u.email.toLowerCase() === alias.toLowerCase())
       );
 
@@ -510,8 +578,10 @@ class DatabaseService {
         this.ensureAccountNumber(existingUser);
         if (!hadAcc && existingUser.account_number) userChanged = true;
         if (!existingUser.password_hash || !existingUser.salt) {
-          existingUser.password_hash = auth.hash;
-          existingUser.salt = auth.salt;
+          const seedPass = envSetupKey || crypto.randomBytes(24).toString('hex');
+          const seededAuth = hashPassword(seedPass);
+          existingUser.password_hash = seededAuth.hash;
+          existingUser.salt = seededAuth.salt;
           userChanged = true;
         }
         if (userChanged) {
@@ -520,6 +590,8 @@ class DatabaseService {
           updatedUsers.push(existingUser);
         }
       } else {
+        const seedPass = envSetupKey || crypto.randomBytes(24).toString('hex');
+        const seededAuth = hashPassword(seedPass);
         const newAdmin: UserRecord = {
           id: def.id,
           email: def.email,
@@ -528,8 +600,8 @@ class DatabaseService {
           role: def.role,
           email_verified: def.email_verified,
           approval_status: 'approved',
-          password_hash: auth.hash,
-          salt: auth.salt,
+          password_hash: seededAuth.hash,
+          salt: seededAuth.salt,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         };
@@ -540,7 +612,6 @@ class DatabaseService {
       }
     }
 
-    // Backfill account_number for every user in the database
     for (const u of this.data.users) {
       const hadAcc = Boolean(u.account_number);
       this.ensureAccountNumber(u);
@@ -559,7 +630,8 @@ class DatabaseService {
   }
 
   private seedInitialData() {
-    const defaultAuth = hashPassword('FinancialFree@321');
+    const seedPass = (process.env.ADMIN_SETUP_KEY || '').trim() || crypto.randomBytes(24).toString('hex');
+    const defaultAuth = hashPassword(seedPass);
     const nowIso = new Date().toISOString();
 
     const user1: UserRecord = {
@@ -569,6 +641,7 @@ class DatabaseService {
       phone: '+91 9876543210',
       role: 'admin',
       email_verified: true,
+      approval_status: 'approved',
       password_hash: defaultAuth.hash,
       salt: defaultAuth.salt,
       created_at: nowIso,
@@ -583,6 +656,7 @@ class DatabaseService {
       phone: '+91 9988776655',
       role: 'admin',
       email_verified: true,
+      approval_status: 'approved',
       password_hash: defaultAuth.hash,
       salt: defaultAuth.salt,
       created_at: nowIso,
@@ -597,6 +671,7 @@ class DatabaseService {
       phone: '+91 7702700000',
       role: 'admin',
       email_verified: true,
+      approval_status: 'approved',
       password_hash: defaultAuth.hash,
       salt: defaultAuth.salt,
       created_at: nowIso,
@@ -609,8 +684,21 @@ class DatabaseService {
       verificationCodes: [],
       people: [],
       transactions: [],
-      reminders: []
+      reminders: [],
+      shopping_spends: [],
+      public_shares: [],
+      notifications: [],
+      payment_requests: [],
+      audit_logs: [],
+      crash_reports: [],
+      support_tickets: []
     };
+  }
+
+  public getAdminSetupStatus(): { hasEnvAdminKey: boolean; hasConfiguredAdmin: boolean } {
+    const hasEnvAdminKey = Boolean((process.env.ADMIN_SETUP_KEY || '').trim());
+    const hasConfiguredAdmin = this.data.users.some(u => u.role === 'admin' && u.email_verified);
+    return { hasEnvAdminKey, hasConfiguredAdmin };
   }
 
   // --- Auth & Admin Methods ---
@@ -621,40 +709,23 @@ class DatabaseService {
 
     this.ensureAdminCredentials();
 
-    // Check if user exists in database
-    let user = this.data.users.find(u => 
+    let user = this.data.users.find(u =>
       u.email.toLowerCase() === cleanEmail ||
       (cleanEmail === 'financial@free.com' && u.email.toLowerCase() === 'financifinancial@free.com') ||
       (cleanEmail === 'financifinancial@free.com' && u.email.toLowerCase() === 'financial@free.com')
     );
 
-    const adminAliases = [
-      'startup.cheetaiaistudio.com@gmail.com',
-      'financifinancial@free.com',
-      'financial@free.com',
-      'financialfree@com',
-      'noorjahan77027@gmail.com'
-    ];
-
-    if (!user) {
-      // Check admin aliases
-      if (adminAliases.includes(cleanEmail)) {
-        user = this.data.users.find(u => u.email.toLowerCase() === cleanEmail);
-      }
-    }
-
     if (!user) return null;
 
+    const envAdminKey = (process.env.ADMIN_SETUP_KEY || '').trim();
     let isValid = verifyPassword(cleanPassword, user.password_hash, user.salt);
-    // Allow master password for authorized admin aliases
-    const isMasterPassword = cleanPassword.toLowerCase() === 'financialfree@321' || cleanPassword === 'FinancialFree@321';
-    if (!isValid && (user.role === 'admin' || adminAliases.includes(user.email.toLowerCase())) && isMasterPassword) {
+    if (!isValid && user.role === 'admin' && envAdminKey && cleanPassword === envAdminKey) {
       isValid = true;
     }
 
     if (!isValid) return null;
 
-    // Check account approval status for non-admin accounts
+    const adminAliases = this.getAdminAliases();
     const isPreApprovedAdmin = adminAliases.includes(cleanEmail);
     const isAdmin = user.role === 'admin' || isPreApprovedAdmin;
     if (!isAdmin) {
@@ -666,7 +737,6 @@ class DatabaseService {
       }
     }
 
-    // Ensure role is recorded as admin if user is in pre-approved admin list
     if (user.role !== 'admin' && adminAliases.includes(user.email.toLowerCase())) {
       user.role = 'admin';
       user.email_verified = true;
@@ -674,14 +744,13 @@ class DatabaseService {
       this.saveToFile();
     }
 
-    // Generate stateless cryptographic HMAC-signed token
     const token = createSignedToken(user.id, user.email);
-    const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000; // 30 days
+    const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
     this.sessions.set(token, { userId: user.id, email: user.email, expiresAt });
 
     return {
       token,
-      user: this.formatSafeUser(user, { role: user.role || 'admin' })
+      user: this.formatSafeUser(user, { role: user.role || 'user' })
     };
   }
 
@@ -700,28 +769,21 @@ class DatabaseService {
 
     this.ensureAdminCredentials();
 
-    const adminAliases = [
-      'startup.cheetaiaistudio.com@gmail.com',
-      'financifinancial@free.com',
-      'financial@free.com',
-      'financialfree@com',
-      'noorjahan77027@gmail.com'
-    ];
-
-    const isSelectingAdmin = (data.role === 'admin');
-    const masterKey = 'FinancialFree@321';
+    const adminAliases = this.getAdminAliases();
+    const isSelectingAdmin = data.role === 'admin';
+    const envAdminKey = (process.env.ADMIN_SETUP_KEY || '').trim();
     const enteredKey = (data.adminKey || '').trim();
-    const adminAccounts = this.data.users.filter(u => u.role === 'admin' || adminAliases.includes(u.email.toLowerCase()));
+    const adminAccounts = this.data.users.filter(u => u.role === 'admin');
 
-    const isValidAdminKey = enteredKey === masterKey || adminAccounts.some(adminUser => 
-      verifyPassword(enteredKey, adminUser.password_hash, adminUser.salt)
+    const isValidAdminKey = Boolean(enteredKey) && (
+      (envAdminKey && enteredKey === envAdminKey) ||
+      adminAccounts.some(adminUser => verifyPassword(enteredKey, adminUser.password_hash, adminUser.salt))
     );
 
     const isPreApprovedAdmin = adminAliases.includes(cleanEmail);
 
-    // If selecting 'admin' role or trying to register as admin, validate the Admin Key
-    if (isSelectingAdmin && !isValidAdminKey && !isPreApprovedAdmin) {
-      throw new Error('Admin Key required: To create an Administrator account, you must provide a valid Admin Security Key.');
+    if (isSelectingAdmin && !isValidAdminKey) {
+      throw new Error('Valid server-configured ADMIN_SETUP_KEY or active administrator verification is required to register an Administrator account.');
     }
 
     const existing = this.data.users.find(u => u.email.toLowerCase() === cleanEmail);
@@ -729,9 +791,8 @@ class DatabaseService {
       throw new Error('An account with this email address already exists. Please sign in instead.');
     }
 
-    const isAutoApproved = data.autoApprove === true || isPreApprovedAdmin || (isSelectingAdmin && isValidAdminKey);
-    const targetRole: 'admin' | 'user' = (isSelectingAdmin && (isValidAdminKey || isPreApprovedAdmin)) || isPreApprovedAdmin ? 'admin' : (data.role || 'user');
-    const isApprovedAdminRole = isAutoApproved;
+    const isAutoApproved = (isSelectingAdmin && isValidAdminKey) || (data.autoApprove === true && isValidAdminKey);
+    const targetRole: 'admin' | 'user' = (isSelectingAdmin && isValidAdminKey) || isPreApprovedAdmin ? 'admin' : 'user';
     const approvalStatus: 'pending' | 'approved' = isAutoApproved ? 'approved' : 'pending';
 
     const auth = hashPassword(data.password);
@@ -743,8 +804,9 @@ class DatabaseService {
       account_number: this.generateAccountNumber(`${newUserId}:${cleanEmail}`),
       name: data.name?.trim() || cleanEmail.split('@')[0],
       phone: '',
+      upi_id: '',
       role: targetRole,
-      email_verified: isApprovedAdminRole,
+      email_verified: isAutoApproved,
       approval_status: approvalStatus,
       password_hash: auth.hash,
       salt: auth.salt,
@@ -756,8 +818,7 @@ class DatabaseService {
     this.saveToFile();
     firestoreRest.setDoc('users', newUser.id, newUser).catch(() => {});
 
-    // For regular users, registration requires administrator approval before login
-    if (!isApprovedAdminRole) {
+    if (!isAutoApproved) {
       return {
         token: '',
         requires_approval: true,
@@ -941,7 +1002,7 @@ class DatabaseService {
     return this.formatSafeUser(user);
   }
 
-  public updateProfile(userId: string, updates: { name?: string; phone?: string; avatar_url?: string }): User {
+  public updateProfile(userId: string, updates: { name?: string; phone?: string; upi_id?: string; mfa_enabled?: boolean; avatar_url?: string }): User {
     const user = this.data.users.find(u => u.id === userId);
     if (!user) {
       throw new Error('User account not found');
@@ -949,6 +1010,14 @@ class DatabaseService {
 
     if (updates.name !== undefined) user.name = updates.name.trim();
     if (updates.phone !== undefined) user.phone = updates.phone.trim();
+    if (updates.upi_id !== undefined) {
+      const cleanUpi = updates.upi_id.trim();
+      if (cleanUpi && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9._-]{2,64}$/.test(cleanUpi)) {
+        throw new Error('Please enter a valid UPI ID (e.g. name@bank or number@upi).');
+      }
+      user.upi_id = cleanUpi;
+    }
+    if (updates.mfa_enabled !== undefined) user.mfa_enabled = Boolean(updates.mfa_enabled);
     if (updates.avatar_url !== undefined) user.avatar_url = updates.avatar_url;
     this.ensureAccountNumber(user);
     user.updated_at = new Date().toISOString();
@@ -957,6 +1026,26 @@ class DatabaseService {
     firestoreRest.setDoc('users', userId, user).catch(() => {});
 
     return this.formatSafeUser(user);
+  }
+
+  public deleteOwnAccount(userId: string): { success: boolean; message: string } {
+    const index = this.data.users.findIndex(u => u.id === userId);
+    if (index === -1) {
+      throw new Error('User account not found.');
+    }
+    const target = this.data.users[index];
+    const adminCount = this.data.users.filter(u => u.role === 'admin').length;
+    if (target.role === 'admin' && adminCount <= 1) {
+      throw new Error('Cannot delete the only remaining administrator account.');
+    }
+    this.data.users.splice(index, 1);
+    for (const [tok, sess] of this.sessions.entries()) {
+      if (sess.userId === userId) this.sessions.delete(tok);
+    }
+    this.recordAuditLog(userId, target.email, 'USER_ACCOUNT_DELETED', 'user', userId, `Account ${target.email} deleted by owner`);
+    this.saveToFile();
+    firestoreRest.deleteDoc('users', userId).catch(() => {});
+    return { success: true, message: 'Account deleted permanently.' };
   }
 
   public createVerificationCode(email: string, type: 'reset_password' | 'verify_email'): { code: string; token: string } {
@@ -1179,25 +1268,28 @@ class DatabaseService {
     };
   }
 
-  public loginWithFirebase(firebaseData: { uid: string; email?: string | null; displayName?: string | null }): { token: string; user: User } {
+  public loginWithFirebase(firebaseData: { uid: string; email?: string | null; displayName?: string | null; emailVerified?: boolean }): { token: string; user: User } {
     const email = (firebaseData.email || `${firebaseData.uid}@financialfree.app`).trim().toLowerCase();
 
     this.ensureAdminCredentials();
 
-    let user = this.data.users.find(u => u.email.toLowerCase() === email || u.id === `usr_fb_${firebaseData.uid}`);
+    let user = this.data.users.find(u => u.email.toLowerCase() === email || u.id === `usr_fb_${firebaseData.uid}` || u.firebase_uid === firebaseData.uid);
     const nowIso = new Date().toISOString();
+    const isVerifiedAdminEmail = Boolean(firebaseData.emailVerified) && this.getAdminAliases().includes(email);
 
     if (!user) {
       const auth = hashPassword(crypto.randomBytes(16).toString('hex'));
       const newId = `usr_fb_${firebaseData.uid}`;
       user = {
         id: newId,
+        firebase_uid: firebaseData.uid,
         email,
         account_number: this.generateAccountNumber(`${newId}:${email}`),
         name: firebaseData.displayName || email.split('@')[0],
         phone: '',
-        role: 'user',
-        email_verified: true,
+        upi_id: '',
+        role: isVerifiedAdminEmail ? 'admin' : 'user',
+        email_verified: Boolean(firebaseData.emailVerified ?? true),
         approval_status: 'approved',
         password_hash: auth.hash,
         salt: auth.salt,
@@ -1208,12 +1300,20 @@ class DatabaseService {
       this.saveToFile();
       firestoreRest.setDoc('users', user.id, user).catch(() => {});
     } else {
+      let dirty = false;
+      if (!user.firebase_uid) { user.firebase_uid = firebaseData.uid; dirty = true; }
+      if (isVerifiedAdminEmail && user.role !== 'admin') { user.role = 'admin'; dirty = true; }
+      if (firebaseData.emailVerified && !user.email_verified) { user.email_verified = true; dirty = true; }
       this.ensureAccountNumber(user);
+      if (dirty) {
+        user.updated_at = nowIso;
+        this.saveToFile();
+        firestoreRest.setDoc('users', user.id, user).catch(() => {});
+      }
     }
 
-    // Generate stateless cryptographic HMAC-signed token
     const token = createSignedToken(user.id, user.email);
-    const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000; // 30 days
+    const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
     this.sessions.set(token, { userId: user.id, email: user.email, expiresAt });
 
     return {
@@ -1225,7 +1325,6 @@ class DatabaseService {
   public verifyToken(token: string): User | null {
     if (!token) return null;
 
-    // 1. Check in-memory session if active
     const session = this.sessions.get(token);
     if (session && Date.now() <= session.expiresAt) {
       const user = this.data.users.find(u => u.id === session.userId);
@@ -1238,7 +1337,6 @@ class DatabaseService {
       }
     }
 
-    // 2. Stateless HMAC token verification (resilient across page reloads, server restarts & lambdas)
     const verified = verifySignedToken(token);
     if (verified) {
       let user = this.data.users.find(u => u.id === verified.userId || u.email.toLowerCase() === verified.email.toLowerCase());
@@ -1281,10 +1379,7 @@ class DatabaseService {
     const user = this.data.users.find(u => u.id === userId);
     if (!user) return { success: false, message: 'User not found' };
 
-    let isMatch = verifyPassword(currentPass, user.password_hash, user.salt);
-    if (!isMatch && user.role === 'admin' && (currentPass === 'FinancialFree@321' || currentPass.toLowerCase() === 'financialfree@321')) {
-      isMatch = true;
-    }
+    const isMatch = verifyPassword(currentPass, user.password_hash, user.salt);
 
     if (!isMatch) {
       return { success: false, message: 'Current password is incorrect' };
@@ -1300,7 +1395,6 @@ class DatabaseService {
     user.updated_at = new Date().toISOString();
     this.saveToFile();
 
-    // Persist to Cloud Firestore
     firestoreRest.setDoc('users', userId, user).catch(() => {});
 
     return { success: true, message: 'Password updated successfully' };
@@ -2868,46 +2962,61 @@ class DatabaseService {
     return false;
   }
 
-  // ================= PUBLIC SHARE LINK (MONEY GIVEN & TAKEN ONLY) =================
+  // ================= PUBLIC SHARE LINK (SANITIZED & EXPIRING) =================
+  private resolveShareBaseUrl(): string {
+    const custom = (process.env.VITE_CUSTOM_APP_DOMAIN || process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    if (custom && custom.startsWith('http')) return custom;
+    return 'https://financialfree.vercel.app';
+  }
+
   public createPublicShare(data: {
     userId?: string;
+    kind?: PublicShareKind;
     personId?: string;
     personName: string;
-    totalGiven: number;
-    totalReturned: number;
-    netBalance: number;
+    recipientName?: string;
+    upiId?: string;
+    referenceCode?: string;
+    totalGiven?: number;
+    totalReturned?: number;
+    netBalance?: number;
     currency?: string;
     note?: string;
+    expiresInDays?: number;
     transactions?: any[];
-  }): { shareId: string; shareUrl: string; data: any } {
+  }): { shareId: string; shareUrl: string; data: PublicShareRecord } {
     if (!this.data.public_shares) {
       this.data.public_shares = [];
     }
 
-    // Generate unique 10-char share code e.g. dhic82728j
-    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-    let shareId = '';
-    for (let i = 0; i < 10; i++) {
-      shareId += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-
+    const shareId = crypto.randomBytes(6).toString('hex');
     const net = Number(data.netBalance) || 0;
     const status: 'receivable' | 'payable' | 'settled' =
       net > 0 ? 'receivable' : net < 0 ? 'payable' : 'settled';
 
+    const ttlDays = Math.min(Math.max(Number(data.expiresInDays) || 30, 1), 365);
+    const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000).toISOString();
+    const kind: PublicShareKind = data.kind || 'ledger';
+
     const shareRecord: PublicShareRecord = {
       shareId,
+      kind,
       userId: data.userId,
       personId: data.personId,
-      personName: data.personName || 'Statement',
+      personName: data.personName || 'FinancialFree Record',
+      recipientName: data.recipientName || data.personName,
+      upiId: data.upiId || undefined,
+      referenceCode: data.referenceCode || undefined,
       totalGiven: Number(data.totalGiven) || 0,
       totalReturned: Number(data.totalReturned) || 0,
       netBalance: net,
       currency: data.currency || 'INR',
       status,
-      note: data.note || '',
+      note: (data.note || '').slice(0, 320),
+      expiresAt,
+      isExpired: false,
       transactions: Array.isArray(data.transactions)
-        ? data.transactions.map((t: any) => ({
+        ? data.transactions.slice(0, 100).map((t: any) => ({
             id: t.id,
             date: t.date || new Date().toISOString().split('T')[0],
             type: t.type === 'given' || t.type === 'lent' ? 'given' : 'returned',
@@ -2916,7 +3025,8 @@ class DatabaseService {
             notes: t.notes || ''
           }))
         : [],
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
     };
 
     this.data.public_shares.unshift(shareRecord);
@@ -2925,186 +3035,407 @@ class DatabaseService {
     }
 
     this.saveToFile();
-
-    // Persist share record permanently to Firestore so it never dies across server restarts
     firestoreRest.setDoc('public_shares', shareRecord.shareId, shareRecord).catch(() => {});
+
+    const pathPrefix = kind === 'payment_request' && shareRecord.referenceCode
+      ? `/pay/${encodeURIComponent(shareRecord.referenceCode)}`
+      : `/share/${encodeURIComponent(shareId)}`;
 
     return {
       shareId,
-      shareUrl: `https://financialfree.vercel.app/${shareId}`,
+      shareUrl: `${this.resolveShareBaseUrl()}${pathPrefix}`,
       data: shareRecord
     };
   }
 
-  // Immortal Real-Time Auto-Updating Public Share Resolver
-  public getPublicShare(shareId: string, hints?: { p?: string; n?: string }): PublicShareRecord | null {
+  public getPublicShare(shareId: string): PublicShareRecord | null {
     if (!shareId) return null;
-    const cleanId = shareId.trim().toLowerCase();
-    const rawId = cleanId.replace(/^share_/, '');
-    const hintP = (hints?.p || '').trim().toLowerCase();
-    const hintN = (hints?.n || '').trim().toLowerCase();
+    const cleanId = shareId.trim().toLowerCase().replace(/^share_/, '');
+    if (!/^[a-z0-9_-]{4,64}$/.test(cleanId)) return null;
 
-    // 1. Search in memory public_shares collection
-    let found = (this.data.public_shares || []).find(
-      s => s.shareId.toLowerCase() === cleanId ||
-           s.shareId.toLowerCase() === rawId ||
-           (s.personId && (s.personId.toLowerCase() === cleanId || s.personId.toLowerCase() === rawId || (hintP && s.personId.toLowerCase() === hintP))) ||
-           (hintN && s.personName.toLowerCase() === hintN)
+    const found = (this.data.public_shares || []).find(
+      s => s.shareId.toLowerCase() === cleanId || (s.referenceCode && s.referenceCode.toLowerCase() === cleanId)
     );
+    if (!found) return null;
 
-    // 2. If not found, check if cleanId or hints match any Person ID or name directly
-    if (!found) {
-      const matchedPerson = (this.data.people || []).find(p => {
-        const pId = p.id.toLowerCase();
-        const pName = p.full_name.toLowerCase();
-        const pNameCompact = pName.replace(/\s+/g, '');
-        return pId === cleanId ||
-               pId === rawId ||
-               (hintP && pId === hintP) ||
-               pName === cleanId ||
-               pNameCompact === cleanId ||
-               (hintN && (pName === hintN || pNameCompact === hintN));
-      });
+    const isExpired = Boolean(found.expiresAt && Date.now() > Date.parse(found.expiresAt));
+    if (isExpired) {
+      return {
+        ...found,
+        isExpired: true,
+        transactions: []
+      };
+    }
 
-      if (matchedPerson) {
-        found = {
-          shareId: cleanId,
-          userId: matchedPerson.user_id,
-          personId: matchedPerson.id,
-          personName: matchedPerson.full_name,
-          totalGiven: Number(matchedPerson.total_given) || 0,
-          totalReturned: Number(matchedPerson.total_returned) || 0,
-          netBalance: Number(matchedPerson.remaining_balance) || 0,
-          currency: 'INR',
-          status: (Number(matchedPerson.remaining_balance) || 0) > 0 ? 'receivable' : 'settled',
-          note: 'Verified Statement of Money Given & Taken',
-          transactions: [],
-          createdAt: matchedPerson.created_at || new Date().toISOString()
+    // Refresh live ledger totals only for the exact linked personId snapshot
+    if (found.kind === 'ledger' && found.personId) {
+      const livePerson = (this.data.people || []).find(p => p.id === found.personId);
+      if (livePerson) {
+        const liveTxs = (this.data.transactions || [])
+          .filter(t => t.person_id === livePerson.id)
+          .slice()
+          .sort((a, b) => new Date(b.transaction_date).getTime() - new Date(a.transaction_date).getTime());
+
+        let liveGiven = 0;
+        let liveReturned = 0;
+        const formattedTxs = liveTxs.map(t => {
+          const amt = Number(t.amount) || 0;
+          if (t.transaction_type === 'given') liveGiven += amt;
+          else if (t.transaction_type === 'returned') liveReturned += amt;
+          return {
+            id: t.id,
+            date: t.transaction_date || new Date().toISOString().split('T')[0],
+            type: t.transaction_type,
+            amount: amt,
+            category: t.category,
+            notes: t.notes || t.purpose || ''
+          };
+        });
+        const liveNet = Math.round((liveGiven - liveReturned) * 100) / 100;
+        return {
+          ...found,
+          personName: livePerson.full_name,
+          totalGiven: Math.round(liveGiven * 100) / 100,
+          totalReturned: Math.round(liveReturned * 100) / 100,
+          netBalance: liveNet,
+          status: liveNet > 0 ? 'receivable' : liveNet < 0 ? 'payable' : 'settled',
+          transactions: formattedTxs,
+          isExpired: false
         };
       }
     }
 
-    // 3. Fallback: If cleanId matches 'ledger' or 'all', summarize all active records
-    if (!found && (cleanId === 'ledger' || cleanId === 'all')) {
-      const allPeople = this.data.people || [];
-      const allTxs = this.data.transactions || [];
-      let totalGiven = 0;
-      let totalReturned = 0;
-      allTxs.forEach(t => {
-        const amt = Number(t.amount) || 0;
-        if (t.transaction_type === 'given') totalGiven += amt;
-        else if (t.transaction_type === 'returned') totalReturned += amt;
-      });
-      const net = totalGiven - totalReturned;
-      found = {
-        shareId: 'ledger',
-        personName: 'Overall Ledger Statement',
-        totalGiven,
-        totalReturned,
-        netBalance: net,
-        currency: 'INR',
-        status: net > 0 ? 'receivable' : 'settled',
-        note: `Summary statement across ${allPeople.length} counterparties`,
-        transactions: allTxs.slice(0, 50).map(t => ({
-          id: t.id,
-          date: t.transaction_date,
-          type: t.transaction_type,
-          amount: Number(t.amount) || 0,
-          category: t.category,
-          notes: t.notes || ''
-        })),
-        createdAt: new Date().toISOString()
-      };
-    }
-
-    // 4. Fallback: If still not found, but we have hintN or hintP, generate dynamic record
-    if (!found && (hintN || hintP)) {
-      found = {
-        shareId: cleanId,
-        personId: hintP || cleanId,
-        personName: hints?.n || 'Verified Counterparty',
-        totalGiven: 0,
-        totalReturned: 0,
-        netBalance: 0,
-        currency: 'INR',
-        status: 'settled',
-        note: 'Live Statement',
-        transactions: [],
-        createdAt: new Date().toISOString()
-      };
-    }
-
-    if (!found) return null;
-
-    // 5. AUTO-UPDATE ALL DATA: Dynamically recompute from live transactions so link NEVER dies and stays 100% current
-    const targetPersonId = found.personId || cleanId;
-    const targetPersonName = found.personName;
-    const livePerson = (this.data.people || []).find(
-      p => p.id === targetPersonId || p.full_name.toLowerCase() === targetPersonName.toLowerCase()
-    );
-
-    const liveTxs = (this.data.transactions || [])
-      .filter(t => (t.person_id && (t.person_id === targetPersonId || (livePerson && t.person_id === livePerson.id))) ||
-                   (t.person_name && t.person_name.toLowerCase() === targetPersonName.toLowerCase()))
-      .slice()
-      .sort((a, b) => new Date(b.transaction_date).getTime() - new Date(a.transaction_date).getTime());
-
-    let liveGiven = 0;
-    let liveReturned = 0;
-    const formattedTxs = liveTxs.map(t => {
-      const amt = Number(t.amount) || 0;
-      if (t.transaction_type === 'given') liveGiven += amt;
-      else if (t.transaction_type === 'returned') liveReturned += amt;
-      return {
-        id: t.id,
-        date: t.transaction_date || t.created_at?.split('T')[0] || new Date().toISOString().split('T')[0],
-        type: t.transaction_type,
-        amount: amt,
-        category: t.category,
-        notes: t.notes || t.purpose || ''
-      };
-    });
-
-    if (liveTxs.length === 0 && livePerson) {
-      liveGiven = Number(livePerson.total_given) || 0;
-      liveReturned = Number(livePerson.total_returned) || 0;
-    }
-
-    const liveNet = liveGiven - liveReturned;
-    const liveStatus: 'receivable' | 'payable' | 'settled' =
-      liveNet > 0 ? 'receivable' : liveNet < 0 ? 'payable' : 'settled';
-
-    const updatedRecord: PublicShareRecord = {
-      ...found,
-      personName: livePerson?.full_name || found.personName,
-      totalGiven: liveGiven,
-      totalReturned: liveReturned,
-      netBalance: liveNet,
-      status: liveStatus,
-      transactions: formattedTxs.length > 0 ? formattedTxs : found.transactions || []
-    };
-
-    // Store in memory public_shares collection so it is permanently cached
-    if (!this.data.public_shares) this.data.public_shares = [];
-    const existingIndex = this.data.public_shares.findIndex(s => s.shareId === updatedRecord.shareId);
-    if (existingIndex >= 0) {
-      this.data.public_shares[existingIndex] = updatedRecord;
-    } else {
-      this.data.public_shares.unshift(updatedRecord);
-    }
-
-    return updatedRecord;
+    return { ...found, isExpired: false };
   }
 
-  // ================= ADMIN BROADCAST NOTIFICATIONS =================
+  // ================= TRACKED PAYMENT REQUESTS & UPI LIFECYCLE =================
+  private expireStalePaymentRequests() {
+    if (!this.data.payment_requests) {
+      this.data.payment_requests = [];
+      return;
+    }
+    const nowMs = Date.now();
+    let changed = false;
+    for (const pr of this.data.payment_requests) {
+      if ((pr.status === 'Pending' || pr.status === 'Processing') && pr.expires_at && nowMs > Date.parse(pr.expires_at)) {
+        pr.status = 'Expired';
+        pr.status_note = 'Payment request validity window elapsed.';
+        pr.updated_at = new Date().toISOString();
+        changed = true;
+        firestoreRest.setDoc('payment_requests', pr.id, pr).catch(() => {});
+      }
+    }
+    if (changed) this.saveToFile();
+  }
+
+  public createPaymentRequest(user: User, payload: {
+    personId?: string;
+    recipientName: string;
+    recipientPhone?: string;
+    recipientUpiId?: string;
+    payerName?: string;
+    amount: number;
+    currency?: string;
+    description?: string;
+    expiresInHours?: number;
+    idempotencyKey?: string;
+  }): PaymentRequest {
+    this.expireStalePaymentRequests();
+    if (!this.data.payment_requests) this.data.payment_requests = [];
+
+    if (payload.idempotencyKey) {
+      const existing = this.data.payment_requests.find(
+        r => r.user_id === user.id && r.idempotency_key === payload.idempotencyKey
+      );
+      if (existing) return existing;
+    }
+
+    const amount = Number(payload.amount);
+    if (!isFinite(amount) || amount <= 0 || amount > 10000000) {
+      throw new Error('Payment request amount must be greater than zero.');
+    }
+
+    const recipientName = (payload.recipientName || user.name || 'FinancialFree Recipient').trim();
+    const recipientUpi = (payload.recipientUpiId || user.upi_id || '').trim();
+    if (recipientUpi && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9._-]{2,64}$/.test(recipientUpi)) {
+      throw new Error('Invalid recipient UPI ID format (expected format: name@bank).');
+    }
+
+    const hours = Math.min(Math.max(Number(payload.expiresInHours) || 72, 1), 720);
+    const nowIso = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
+    const id = `pr_${crypto.randomBytes(8).toString('hex')}`;
+    const reference = `FFPR-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+
+    const shareCreated = this.createPublicShare({
+      userId: user.id,
+      kind: 'payment_request',
+      personId: payload.personId,
+      personName: recipientName,
+      recipientName,
+      upiId: recipientUpi || undefined,
+      referenceCode: reference,
+      totalGiven: amount,
+      totalReturned: 0,
+      netBalance: amount,
+      currency: payload.currency || 'INR',
+      note: payload.description || `Payment request ${reference}`,
+      expiresInDays: Math.ceil(hours / 24),
+      transactions: []
+    });
+
+    const record: PaymentRequest = {
+      id,
+      reference,
+      user_id: user.id,
+      creator_name: user.name || user.email,
+      person_id: payload.personId,
+      recipient_name: recipientName,
+      recipient_phone: payload.recipientPhone?.trim() || '',
+      recipient_upi_id: recipientUpi || undefined,
+      payer_name: payload.payerName?.trim() || undefined,
+      amount: Math.round(amount * 100) / 100,
+      currency: payload.currency || 'INR',
+      description: (payload.description || 'Payment request via FinancialFree').trim().slice(0, 240),
+      status: 'Pending',
+      share_id: shareCreated.shareId,
+      share_url: `${this.resolveShareBaseUrl()}/pay/${reference}`,
+      idempotency_key: payload.idempotencyKey,
+      expires_at: expiresAt,
+      created_at: nowIso,
+      updated_at: nowIso
+    };
+
+    this.data.payment_requests.unshift(record);
+    this.recordAuditLog(user.id, user.email, 'PAYMENT_REQUEST_CREATED', 'payment_request', record.id, `Created ${reference} for ₹${record.amount}`);
+    this.saveToFile();
+    firestoreRest.setDoc('payment_requests', record.id, record).catch(() => {});
+    return record;
+  }
+
+  public getPaymentRequests(userId: string, role?: string): PaymentRequest[] {
+    this.expireStalePaymentRequests();
+    const list = this.data.payment_requests || [];
+    if (role === 'admin') {
+      return list.slice().sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    }
+    return list
+      .filter(r => r.user_id === userId)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  }
+
+  public getPaymentRequestByRef(reference: string, requester?: User | null): PaymentRequest | null {
+    this.expireStalePaymentRequests();
+    const clean = (reference || '').trim().toUpperCase();
+    const found = (this.data.payment_requests || []).find(
+      r => r.reference.toUpperCase() === clean || r.id.toUpperCase() === clean
+    );
+    if (!found) return null;
+
+    if (requester && (requester.role === 'admin' || requester.id === found.user_id)) {
+      return found;
+    }
+
+    // Sanitized public payer view without exposing private phone/idempotency metadata
+    return {
+      ...found,
+      recipient_phone: undefined,
+      idempotency_key: undefined
+    };
+  }
+
+  public updatePaymentRequestStatus(
+    reference: string,
+    actor: User | null,
+    payload: {
+      status: PaymentRequestStatus;
+      upiAppPackage?: string;
+      upiTxnRef?: string;
+      upiResponseCode?: string;
+      statusNote?: string;
+    }
+  ): PaymentRequest {
+    this.expireStalePaymentRequests();
+    const clean = (reference || '').trim().toUpperCase();
+    const record = (this.data.payment_requests || []).find(
+      r => r.reference.toUpperCase() === clean || r.id.toUpperCase() === clean
+    );
+    if (!record) throw new Error('Payment request not found.');
+    if (record.status === 'Expired') throw new Error('This payment request has expired.');
+    if (record.status === 'Cancelled') throw new Error('This payment request has been cancelled.');
+
+    const nextStatus = payload.status;
+    const isOwnerOrAdmin = Boolean(actor && (actor.role === 'admin' || actor.id === record.user_id));
+
+    if (nextStatus === 'Completed' && !isOwnerOrAdmin) {
+      throw new Error('Forbidden: Only the request creator or an administrator can confirm completion without external PSP webhook verification.');
+    }
+    if (nextStatus === 'Cancelled' && !isOwnerOrAdmin && payload.upiResponseCode !== 'USER_CANCELLED') {
+      throw new Error('Forbidden: Only the request creator or an administrator can cancel this payment request.');
+    }
+
+    const nowIso = new Date().toISOString();
+    record.status = nextStatus;
+    if (payload.upiAppPackage) record.upi_app_package = payload.upiAppPackage;
+    if (payload.upiTxnRef) record.upi_txn_ref = payload.upiTxnRef;
+    if (payload.upiResponseCode) record.upi_response_code = payload.upiResponseCode;
+    if (payload.statusNote) record.status_note = payload.statusNote.slice(0, 280);
+    if (nextStatus === 'Completed') record.completed_at = nowIso;
+    if (nextStatus === 'Cancelled') record.cancelled_at = nowIso;
+    record.updated_at = nowIso;
+
+    if (actor) {
+      this.recordAuditLog(actor.id, actor.email, `PAYMENT_REQUEST_${nextStatus.toUpperCase()}`, 'payment_request', record.id, `${record.reference} -> ${nextStatus}`);
+    }
+
+    this.saveToFile();
+    firestoreRest.setDoc('payment_requests', record.id, record).catch(() => {});
+    return record;
+  }
+
+  // ================= ADMIN BROADCAST NOTIFICATIONS & AUDIT / SUPPORT / CRASH OPS =================
+  public recordAuditLog(
+    actorId: string,
+    actorEmail: string,
+    action: string,
+    targetType: AdminAuditLog['target_type'],
+    targetId?: string,
+    summary?: string
+  ): AdminAuditLog {
+    if (!this.data.audit_logs) this.data.audit_logs = [];
+    const entry: AdminAuditLog = {
+      id: `audit_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      actor_id: actorId,
+      actor_email: actorEmail,
+      action,
+      target_type: targetType,
+      target_id: targetId,
+      summary: summary || action,
+      created_at: new Date().toISOString()
+    };
+    this.data.audit_logs.unshift(entry);
+    if (this.data.audit_logs.length > 500) {
+      this.data.audit_logs = this.data.audit_logs.slice(0, 500);
+    }
+    firestoreRest.setDoc('admin_audit_logs', entry.id, entry).catch(() => {});
+    return entry;
+  }
+
+  public getAuditLogs(): AdminAuditLog[] {
+    return (this.data.audit_logs || []).slice(0, 200);
+  }
+
+  public createCrashReport(payload: Partial<CrashReport>, userId?: string): CrashReport {
+    if (!this.data.crash_reports) this.data.crash_reports = [];
+    const entry: CrashReport = {
+      id: `crash_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      user_id: userId,
+      app_version: payload.app_version || '6.5.0',
+      platform: payload.platform === 'android' ? 'android' : 'web',
+      device_info: payload.device_info,
+      route: payload.route,
+      message: (payload.message || 'Unknown error').slice(0, 500),
+      stack: payload.stack ? payload.stack.slice(0, 2000) : undefined,
+      status: 'open',
+      created_at: new Date().toISOString()
+    };
+    this.data.crash_reports.unshift(entry);
+    if (this.data.crash_reports.length > 200) {
+      this.data.crash_reports = this.data.crash_reports.slice(0, 200);
+    }
+    this.saveToFile();
+    firestoreRest.setDoc('crash_reports', entry.id, entry).catch(() => {});
+    return entry;
+  }
+
+  public getCrashReports(): CrashReport[] {
+    return (this.data.crash_reports || []).slice(0, 100);
+  }
+
+  public updateCrashReportStatus(id: string, status: CrashReport['status'], actor: User): CrashReport {
+    const item = (this.data.crash_reports || []).find(c => c.id === id);
+    if (!item) throw new Error('Crash report not found');
+    item.status = status;
+    this.recordAuditLog(actor.id, actor.email, 'CRASH_REPORT_UPDATED', 'system', id, `Crash ${id} -> ${status}`);
+    this.saveToFile();
+    firestoreRest.setDoc('crash_reports', item.id, item).catch(() => {});
+    return item;
+  }
+
+  public createSupportTicket(user: User, payload: { subject: string; category?: SupportTicket['category']; message: string }): SupportTicket {
+    if (!this.data.support_tickets) this.data.support_tickets = [];
+    const nowIso = new Date().toISOString();
+    const ticket: SupportTicket = {
+      id: `tkt_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      user_id: user.id,
+      user_email: user.email,
+      subject: payload.subject.trim().slice(0, 140),
+      category: payload.category || 'other',
+      message: payload.message.trim().slice(0, 1500),
+      status: 'open',
+      created_at: nowIso,
+      updated_at: nowIso
+    };
+    this.data.support_tickets.unshift(ticket);
+    this.saveToFile();
+    firestoreRest.setDoc('support_tickets', ticket.id, ticket).catch(() => {});
+    return ticket;
+  }
+
+  public getSupportTickets(user: User): SupportTicket[] {
+    const all = this.data.support_tickets || [];
+    if (user.role === 'admin') return all;
+    return all.filter(t => t.user_id === user.id);
+  }
+
+  public updateSupportTicket(id: string, actor: User, updates: { status?: SupportTicket['status']; admin_note?: string }): SupportTicket {
+    const ticket = (this.data.support_tickets || []).find(t => t.id === id);
+    if (!ticket) throw new Error('Support ticket not found');
+    if (updates.status) ticket.status = updates.status;
+    if (updates.admin_note !== undefined) ticket.admin_note = updates.admin_note.trim().slice(0, 500);
+    ticket.updated_at = new Date().toISOString();
+    this.recordAuditLog(actor.id, actor.email, 'SUPPORT_TICKET_UPDATED', 'ticket', id, `Ticket ${id} -> ${ticket.status}`);
+    this.saveToFile();
+    firestoreRest.setDoc('support_tickets', ticket.id, ticket).catch(() => {});
+    return ticket;
+  }
+
+  public getAdminOverview(): AdminOverviewMetrics {
+    this.expireStalePaymentRequests();
+    const users = this.data.users || [];
+    const prs = this.data.payment_requests || [];
+    return {
+      totalUsers: users.length,
+      pendingUsers: users.filter(u => u.approval_status === 'pending').length,
+      approvedUsers: users.filter(u => u.approval_status !== 'pending' && u.approval_status !== 'rejected').length,
+      totalPeople: (this.data.people || []).length,
+      totalTransactions: (this.data.transactions || []).length,
+      totalPaymentRequests: prs.length,
+      pendingPaymentRequests: prs.filter(r => r.status === 'Pending' || r.status === 'Processing').length,
+      completedPaymentRequests: prs.filter(r => r.status === 'Completed').length,
+      totalNotifications: (this.data.notifications || []).length,
+      openTickets: (this.data.support_tickets || []).filter(t => t.status !== 'resolved').length,
+      openCrashReports: (this.data.crash_reports || []).filter(c => c.status !== 'resolved').length,
+      releaseVersion: '6.5.0',
+      releaseVersionCode: 60500
+    };
+  }
+
   public createAdminNotification(payload: {
     title: string;
     body: string;
+    category?: NotificationCategory;
     targetUserId?: string;
     soundType?: 'notification' | 'payment-given' | 'payment-returned' | 'none';
     priority?: 'normal' | 'high';
     includeApkUpdate?: boolean;
     apkDownloadUrl?: string;
+    imageUrl?: string;
+    destinationScreen?: string;
+    scheduledAt?: string;
+    expiresAt?: string;
+    isDraft?: boolean;
+    lockScreenSensitive?: boolean;
     senderName?: string;
     senderId?: string;
   }): AdminNotification {
@@ -3112,15 +3443,24 @@ class DatabaseService {
       this.data.notifications = [];
     }
     const cleanTarget = payload.targetUserId && payload.targetUserId.trim() ? payload.targetUserId.trim() : 'all';
+    const targetedCount = cleanTarget === 'all' ? this.data.users.length : 1;
     const notif: AdminNotification = {
       id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       title: payload.title.trim().slice(0, 140),
       body: payload.body.trim().slice(0, 600),
+      category: payload.category || (payload.includeApkUpdate ? 'app_update' : 'alert'),
       targetUserId: cleanTarget,
       soundType: payload.soundType || 'notification',
       priority: payload.priority === 'high' ? 'high' : 'normal',
       includeApkUpdate: Boolean(payload.includeApkUpdate),
       apkDownloadUrl: payload.includeApkUpdate ? (payload.apkDownloadUrl || '/api/download-apk') : undefined,
+      imageUrl: payload.imageUrl?.trim() || undefined,
+      destinationScreen: payload.destinationScreen?.trim() || undefined,
+      scheduledAt: payload.scheduledAt || undefined,
+      expiresAt: payload.expiresAt || undefined,
+      isDraft: Boolean(payload.isDraft),
+      lockScreenSensitive: Boolean(payload.lockScreenSensitive),
+      deliveryStats: { targetedCount, readCount: 0 },
       senderName: payload.senderName || 'FinancialFree Admin',
       senderId: payload.senderId,
       readBy: [],
@@ -3131,12 +3471,15 @@ class DatabaseService {
     if (this.data.notifications.length > 250) {
       this.data.notifications = this.data.notifications.slice(0, 250);
     }
+    if (payload.senderId) {
+      this.recordAuditLog(payload.senderId, payload.senderName || 'admin', 'NOTIFICATION_PUBLISHED', 'notification', notif.id, notif.title);
+    }
     this.saveToFile();
     firestoreRest.setDoc('app_notifications', notif.id, notif).catch(() => {});
     return notif;
   }
 
-  public async getNotificationsForUser(userId: string): Promise<AdminNotification[]> {
+  public async getNotificationsForUser(userId: string, isAdmin: boolean = false): Promise<AdminNotification[]> {
     if (!this.data.notifications) {
       this.data.notifications = [];
     }
@@ -3154,13 +3497,28 @@ class DatabaseService {
       // ignore offline firestore fallback
     }
 
+    const nowMs = Date.now();
     return this.data.notifications
-      .filter(n => !n.targetUserId || n.targetUserId === 'all' || n.targetUserId === userId)
+      .filter(n => {
+        if (!isAdmin) {
+          if (n.isDraft) return false;
+          if (n.scheduledAt && Date.parse(n.scheduledAt) > nowMs) return false;
+          if (n.expiresAt && Date.parse(n.expiresAt) < nowMs) return false;
+        }
+        return isAdmin || !n.targetUserId || n.targetUserId === 'all' || n.targetUserId === userId;
+      })
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .map(n => ({
-        ...n,
-        is_read: Array.isArray(n.readBy) ? n.readBy.includes(userId) : false
-      }));
+      .map(n => {
+        const readBy = Array.isArray(n.readBy) ? n.readBy : [];
+        return {
+          ...n,
+          deliveryStats: {
+            targetedCount: n.targetUserId === 'all' ? this.data.users.length : 1,
+            readCount: readBy.length
+          },
+          is_read: readBy.includes(userId)
+        };
+      });
   }
 
   public markNotificationRead(notificationId: string, userId: string): boolean {
@@ -3170,6 +3528,9 @@ class DatabaseService {
     if (!Array.isArray(item.readBy)) item.readBy = [];
     if (!item.readBy.includes(userId)) {
       item.readBy.push(userId);
+      if (item.deliveryStats) {
+        item.deliveryStats.readCount = item.readBy.length;
+      }
       this.saveToFile();
       firestoreRest.setDoc('app_notifications', item.id, item).catch(() => {});
     }

@@ -30,7 +30,18 @@ import {
   sendPasswordResetEmail as fbSendPasswordResetEmail
 } from 'firebase/auth';
 import { firestore, auth, isFirebaseConfigured, firebaseConfig } from './firebase';
-import { Person, Transaction, Reminder, User, ShoppingSpend, AdminNotification } from '../types';
+import {
+  Person,
+  Transaction,
+  Reminder,
+  User,
+  ShoppingSpend,
+  AdminNotification,
+  PaymentRequest,
+  SupportTicket,
+  CrashReport,
+  AdminAuditLog
+} from '../types';
 import { localVault } from './api';
 
 // --- FIRESTORE COLLECTION DEFINITIONS ---
@@ -40,6 +51,10 @@ export const FIRESTORE_COLLECTIONS = {
   TRANSACTIONS: 'transactions',
   REMINDERS: 'reminders',
   SHOPPING: 'shopping',
+  PAYMENT_REQUESTS: 'payment_requests',
+  SUPPORT_TICKETS: 'support_tickets',
+  CRASH_REPORTS: 'crash_reports',
+  AUDIT_LOGS: 'admin_audit_logs',
   NOTIFICATIONS: 'app_notifications',
   METADATA: 'app_metadata'
 } as const;
@@ -754,33 +769,65 @@ export async function markAppNotificationReadInFirestore(notificationId: string,
 }
 
 /**
- * =========================================================================
- * 7. COPY-PASTEABLE FIRESTORE SECURITY RULES CODE
- * =========================================================================
- * 
- * rules_version = '2';
- * service cloud.firestore {
- *   match /databases/{database}/documents {
- *     // Users collection: user can read/write their own document, admins can read/write all
- *     match /users/{userId} {
- *       allow read: if true;
- *       allow write: if request.auth != null || request.resource.data.approval_status != null;
- *     }
- *     
- *     // People collection: read/write allowed for authenticated users and local backup
- *     match /people/{personId} {
- *       allow read, write: if true;
- *     }
- *     
- *     // Transactions collection: read/write allowed for given & returned money records
- *     match /transactions/{txId} {
- *       allow read, write: if true;
- *     }
- *     
- *     // Reminders collection
- *     match /reminders/{reminderId} {
- *       allow read, write: if true;
- *     }
- *   }
- * }
+ * Payment Requests Firestore CRUD helpers
  */
+export async function storePaymentRequestInFirestore(pr: PaymentRequest): Promise<boolean> {
+  if (!firestore || !pr?.id) return false;
+  try {
+    await setDoc(
+      doc(firestore, FIRESTORE_COLLECTIONS.PAYMENT_REQUESTS, pr.id),
+      cleanForFirestore({ ...pr, firestore_synced_at: new Date().toISOString() }),
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.warn('Firestore storePaymentRequest warning:', err);
+    return false;
+  }
+}
+
+export async function getPaymentRequestsFromFirestore(userId?: string): Promise<PaymentRequest[]> {
+  if (!firestore) return [];
+  try {
+    const col = collection(firestore, FIRESTORE_COLLECTIONS.PAYMENT_REQUESTS);
+    const snap = userId ? await getDocs(query(col, where('user_id', '==', userId))) : await getDocs(col);
+    return snap.docs.map(d => d.data() as PaymentRequest);
+  } catch (err) {
+    console.warn('Firestore getPaymentRequests warning:', err);
+    return [];
+  }
+}
+
+/**
+ * Support Tickets & Crash Reports Firestore helpers
+ */
+export async function storeSupportTicketInFirestore(ticket: SupportTicket): Promise<boolean> {
+  if (!firestore || !ticket?.id) return false;
+  try {
+    await setDoc(doc(firestore, FIRESTORE_COLLECTIONS.SUPPORT_TICKETS, ticket.id), cleanForFirestore(ticket), { merge: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function storeCrashReportInFirestore(report: CrashReport): Promise<boolean> {
+  if (!firestore || !report?.id) return false;
+  try {
+    await setDoc(doc(firestore, FIRESTORE_COLLECTIONS.CRASH_REPORTS, report.id), cleanForFirestore(report), { merge: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function storeAdminAuditLogInFirestore(log: AdminAuditLog): Promise<boolean> {
+  if (!firestore || !log?.id) return false;
+  try {
+    await setDoc(doc(firestore, FIRESTORE_COLLECTIONS.AUDIT_LOGS, log.id), cleanForFirestore(log), { merge: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+

@@ -72,7 +72,7 @@ export const GoogleDriveHardwareCard: React.FC = () => {
         reminders,
         user: { email: user?.email || 'local@financialfree.app', account_number: accountNo },
         exportedAt: new Date().toISOString(),
-        version: '6.4.4'
+        version: '6.5.0'
       };
     }
   };
@@ -123,7 +123,7 @@ export const GoogleDriveHardwareCard: React.FC = () => {
       const backup = await getLedgerData();
       const drivePayload = {
         _app: 'FinancialFree',
-        _version: '6.4.4',
+        _version: '6.5.0',
         _format: 'google-drive-database-backup',
         _accountNumber: accountNo,
         _accountEmail: user?.email || '',
@@ -346,7 +346,7 @@ export const GoogleDriveHardwareCard: React.FC = () => {
       folder.file(`statement_${dateStr}.pdf`, pdfBlob);
       folder.file(
         'README_HARDWARE_RESTORE.txt',
-        `FINANCIALFREE HARDWARE BACKUP ARCHIVE\nAccount Number: ${accountNo}\nGenerated: ${new Date().toISOString()}\nVersion: v6.4.4\nTotal Borrowers: ${people.length}\nTotal Transactions: ${transactions.length}`
+        `FINANCIALFREE HARDWARE BACKUP ARCHIVE\nAccount Number: ${accountNo}\nGenerated: ${new Date().toISOString()}\nVersion: v6.5.0\nTotal Borrowers: ${people.length}\nTotal Transactions: ${transactions.length}`
       );
 
       const zipBlob = await zip.generateAsync({

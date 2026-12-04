@@ -1,6 +1,6 @@
 {
   "name": "FinancialFree",
-  "description": "Personal money lending and return tracking system with Apple-inspired Liquid Glass UI, balance calculations, multi-period analytics, and WebAuthn biometric privacy lock.",
+  "description": "FinancialFree v6.5.0 — Personal money lending, verified payment requests, UPI handoff, and multi-period analytics with adaptive Liquid Glass UI and Firebase security.",
   "requestFramePermissions": [
     "camera",
     "microphone"

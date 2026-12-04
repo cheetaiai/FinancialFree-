@@ -6,15 +6,27 @@
       "maxDuration": 15
     }
   },
+  "headers": [
+    {
+      "source": "/.well-known/assetlinks.json",
+      "headers": [
+        { "key": "Content-Type", "value": "application/json" },
+        { "key": "Cache-Control", "value": "public, max-age=300" }
+      ]
+    }
+  ],
   "rewrites": [
+    {
+      "source": "/.well-known/assetlinks.json",
+      "destination": "/.well-known/assetlinks.json"
+    },
     {
       "source": "/api/(.*)",
       "destination": "/api"
     },
     {
-      "source": "/((?!api|assets|.*\\..*).*)",
+      "source": "/((?!api|assets|\\.well-known|.*\\..*).*)",
       "destination": "/index.html"
     }
   ]
 }
-

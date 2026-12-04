@@ -74,7 +74,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-30 w-full px-2 sm:px-4 md:px-6 pt-2 sm:pt-3 pb-1.5 sm:pb-2">
+    <header className="sticky top-0 z-30 w-full px-2 sm:px-4 md:px-6 pt-[max(0.5rem,env(safe-area-inset-top))] sm:pt-3 pb-1.5 sm:pb-2">
       <div className="max-w-7xl mx-auto rounded-3xl os-liquid-nav liquid-glass-specular px-3 sm:px-5 py-2.5 sm:py-3 flex items-center justify-between gap-2">
         {/* Brand Logo */}
         <div
@@ -88,8 +88,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                 FinancialFree
               </h1>
 
-              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/25">
-                {activeVersionLabel}
+              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                v{activeVersionLabel.replace(/^v/i, '')}
               </span>
 
               {/* Dynamic Real-Time Sync & Save Status Indicator */}
@@ -198,9 +198,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           {onNavigateTab && (
             <button
               onClick={() => onNavigateTab('settings')}
-              className={`p-2 rounded-2xl transition-colors cursor-pointer hidden sm:flex items-center justify-center ${
+              className={`android-ripple p-2 rounded-2xl transition-colors cursor-pointer hidden sm:flex items-center justify-center ${
                 currentTab === 'settings'
-                  ? 'os-liquid-pill text-blue-700 dark:text-blue-300 font-bold'
+                  ? 'os-liquid-pill text-emerald-700 dark:text-emerald-300 font-bold'
                   : 'hover:bg-black/5 dark:hover:bg-white/10 text-slate-900 dark:text-white'
               }`}
               title="Settings & Permissions"

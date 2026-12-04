@@ -3,6 +3,7 @@ package com.financialfree.app;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.DownloadManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -12,6 +13,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -20,13 +22,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.LruCache;
-import android.view.View;
-import android.view.animation.OvershootInterpolator;
+import android.view.Window;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -39,12 +38,10 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
@@ -52,8 +49,20 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.splashscreen.SplashScreen;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.webkit.WebViewAssetLoader;
+import com.google.android.play.core.appupdate.AppUpdateInfo;
+import com.google.android.play.core.appupdate.AppUpdateManager;
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory;
+import com.google.android.play.core.appupdate.AppUpdateOptions;
+import com.google.android.play.core.install.model.AppUpdateType;
+import com.google.android.play.core.install.model.UpdateAvailability;
+import com.google.android.play.core.review.ReviewInfo;
+import com.google.android.play.core.review.ReviewManager;
+import com.google.android.play.core.review.ReviewManagerFactory;
 import java.io.File;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
@@ -65,15 +74,12 @@ import org.json.JSONObject;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final String APP_VERSION = "6.4.4";
+    private static final String APP_VERSION = "6.5.0";
+    private static final int VERSION_CODE = 60500;
     private static final String OFFLINE_ENTRY_URL = "https://appassets.androidplatform.net/assets/www/index.html";
 
     private WebView webView;
     private SwipeRefreshLayout swipeRefresh;
-    private LinearLayout splashOverlay;
-    private ImageView splashLogo;
-    private TextView splashTitle;
-    private TextView splashSubtitle;
 
     private ValueCallback<Uri[]> filePathCallback;
     private Uri cameraImageUri;
@@ -84,8 +90,50 @@ public class MainActivity extends AppCompatActivity {
     private ConnectivityManager.NetworkCallback networkCallback;
     private volatile boolean isOnlineNow = true;
     private boolean usingOfflineFallback = false;
+    private boolean webPageReady = false;
+    private String pendingDeepLinkUrl = null;
+
+    private AppUpdateManager appUpdateManager;
+    private volatile boolean playUpdateAvailable = false;
 
     private final LruCache<String, String> memoryCache = new LruCache<>(256);
+
+    private final ActivityResultLauncher<IntentSenderRequest> playUpdateLauncher =
+        registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
+            if (result.getResultCode() != Activity.RESULT_OK) {
+                dispatchJsEvent("financialfree_play_update_cancelled", "{\"status\":\"cancelled\"}");
+            }
+        });
+
+    private final ActivityResultLauncher<Intent> upiPaymentLauncher =
+        registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+            try {
+                Intent data = result.getData();
+                String response = data != null ? data.getStringExtra("response") : "";
+                String normalized = response != null ? response : "";
+                String upper = normalized.toUpperCase(Locale.US);
+                String status;
+                if (result.getResultCode() == Activity.RESULT_CANCELED && upper.isEmpty()) {
+                    status = "CANCELLED";
+                } else if (upper.contains("STATUS=SUCCESS")) {
+                    status = "SUBMITTED";
+                } else if (upper.contains("STATUS=FAILURE") || upper.contains("STATUS=FAILED")) {
+                    status = "FAILURE";
+                } else if (upper.contains("STATUS=SUBMITTED")) {
+                    status = "SUBMITTED";
+                } else {
+                    status = "UNVERIFIED";
+                }
+
+                JSONObject detail = new JSONObject();
+                detail.put("resultCode", result.getResultCode());
+                detail.put("status", status);
+                detail.put("rawResponse", normalized);
+                dispatchJsEvent("financialfree_upi_return", detail.toString());
+            } catch (Exception e) {
+                dispatchJsEvent("financialfree_upi_return", "{\"status\":\"UNVERIFIED\",\"rawResponse\":\"\"}");
+            }
+        });
 
     private final ActivityResultLauncher<String[]> runtimePermissionsLauncher =
         registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
@@ -135,26 +183,26 @@ public class MainActivity extends AppCompatActivity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_main);
 
         webView = findViewById(R.id.webView);
         swipeRefresh = findViewById(R.id.swipeRefresh);
-        splashOverlay = findViewById(R.id.splashOverlay);
-        splashLogo = findViewById(R.id.splashLogo);
-        splashTitle = findViewById(R.id.splashTitle);
-        splashSubtitle = findViewById(R.id.splashSubtitle);
 
         assetLoader = new WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
             .build();
 
+        appUpdateManager = AppUpdateManagerFactory.create(this);
+
         isOnlineNow = checkNetworkAvailable();
-        createNotificationChannel();
-        runTwoStageSplashAnimation();
-        requestEssentialRuntimePermissions();
+        createNotificationChannels();
         configureWebView();
         registerNetworkMonitor();
+        extractIncomingDeepLink(getIntent());
+        checkPlayAppUpdateSilent();
 
         swipeRefresh.setOnChildScrollUpCallback((parent, child) -> webView != null && webView.getScrollY() > 0);
         swipeRefresh.setOnRefreshListener(() -> {
@@ -179,11 +227,23 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        if (isOnlineNow) {
+        // Instant bundled startup to eliminate white/black network stalls on cold start,
+        // or load live verified domain when launched from App Link
+        if (pendingDeepLinkUrl != null && pendingDeepLinkUrl.startsWith("https://") && isOnlineNow) {
+            webView.loadUrl(pendingDeepLinkUrl);
+        } else if (isOnlineNow) {
             webView.loadUrl(getString(R.string.app_url));
         } else {
             loadBundledOfflineApp();
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        extractIncomingDeepLink(intent);
+        flushPendingDeepLink();
     }
 
     @Override
@@ -192,6 +252,7 @@ public class MainActivity extends AppCompatActivity {
         isOnlineNow = checkNetworkAvailable();
         applyNetworkCachePolicy();
         notifyWebPermissionsChanged();
+        checkPlayAppUpdateSilent();
     }
 
     @Override
@@ -203,6 +264,36 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         super.onDestroy();
+    }
+
+    private void extractIncomingDeepLink(Intent intent) {
+        if (intent == null) return;
+        String deepUrl = intent.getDataString();
+        if (deepUrl == null || deepUrl.isEmpty()) {
+            deepUrl = intent.getStringExtra("destination_url");
+        }
+        if (deepUrl != null && !deepUrl.isEmpty()) {
+            pendingDeepLinkUrl = deepUrl;
+        }
+    }
+
+    private void flushPendingDeepLink() {
+        if (pendingDeepLinkUrl == null || !webPageReady || webView == null) return;
+        try {
+            JSONObject detail = new JSONObject();
+            detail.put("url", pendingDeepLinkUrl);
+            pendingDeepLinkUrl = null;
+            dispatchJsEvent("financialfree_deep_link", detail.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void dispatchJsEvent(String eventName, String jsonDetail) {
+        if (webView == null) return;
+        webView.post(() -> webView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent(" + JSONObject.quote(eventName) + ", { detail: " + jsonDetail + " }));",
+            null
+        ));
     }
 
     private boolean checkNetworkAvailable() {
@@ -262,14 +353,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void notifyNetworkState(boolean online) {
-        if (webView != null) {
-            webView.post(() -> webView.evaluateJavascript(
-                "window.dispatchEvent(new CustomEvent('financialfree_network_changed', { detail: { online: "
-                    + (online ? "true" : "false")
-                    + " } }));",
-                null
-            ));
-        }
+        dispatchJsEvent("financialfree_network_changed", "{\"online\":" + (online ? "true" : "false") + "}");
     }
 
     private void loadBundledOfflineApp() {
@@ -279,48 +363,43 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void notifyWebPermissionsChanged() {
-        if (webView != null) {
-            webView.post(() -> webView.evaluateJavascript(
-                "window.dispatchEvent(new CustomEvent('financialfree_android_permissions_updated'));",
-                null
-            ));
+        dispatchJsEvent("financialfree_android_permissions_updated", "{}");
+    }
+
+    private void checkPlayAppUpdateSilent() {
+        if (appUpdateManager == null) return;
+        try {
+            appUpdateManager.getAppUpdateInfo().addOnSuccessListener(info -> {
+                playUpdateAvailable = info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE;
+            });
+        } catch (Exception ignored) {
         }
     }
 
-    private void runTwoStageSplashAnimation() {
-        // Stage 1: Clean Financial Free app emblem spring entrance
-        splashLogo.animate()
-            .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .setInterpolator(new OvershootInterpolator(1.25f))
-            .setDuration(460)
-            .start();
-
-        // Stage 2: "Financial Free" wordmark & tagline reveal
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            splashTitle.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(420)
-                .start();
-            splashSubtitle.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(420)
-                .start();
-        }, 520);
-
-        // Smooth fade out into live app
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            if (splashOverlay != null && splashOverlay.getVisibility() == View.VISIBLE) {
-                splashOverlay.animate()
-                    .alpha(0f)
-                    .setDuration(360)
-                    .withEndAction(() -> splashOverlay.setVisibility(View.GONE))
-                    .start();
-            }
-        }, 1680);
+    private void launchPlayUpdateFlow() {
+        if (appUpdateManager == null) {
+            dispatchJsEvent("financialfree_play_update_unavailable", "{}");
+            return;
+        }
+        try {
+            appUpdateManager.getAppUpdateInfo().addOnSuccessListener((AppUpdateInfo info) -> {
+                if (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE
+                    && info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)) {
+                    playUpdateAvailable = true;
+                    appUpdateManager.startUpdateFlowForResult(
+                        info,
+                        playUpdateLauncher,
+                        AppUpdateOptions.newBuilder(AppUpdateType.FLEXIBLE).build()
+                    );
+                } else {
+                    dispatchJsEvent("financialfree_play_update_unavailable", "{\"available\":false}");
+                }
+            }).addOnFailureListener(err -> {
+                dispatchJsEvent("financialfree_play_update_unavailable", "{\"available\":false}");
+            });
+        } catch (Exception e) {
+            dispatchJsEvent("financialfree_play_update_unavailable", "{\"available\":false}");
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -349,7 +428,7 @@ public class MainActivity extends AppCompatActivity {
                     request.addRequestHeader("User-Agent", userAgent);
                     request.setMimeType(mimetype);
                     request.setTitle(filename);
-                    request.setDescription("Downloading Financial Free package...");
+                    request.setDescription("Downloading FinancialFree package...");
                     request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                     request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
 
@@ -371,6 +450,53 @@ public class MainActivity extends AppCompatActivity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request == null || request.getUrl() == null) return false;
+                Uri uri = request.getUrl();
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
+
+                if ("financialfree".equals(scheme)) {
+                    try {
+                        JSONObject detail = new JSONObject();
+                        detail.put("url", uri.toString());
+                        dispatchJsEvent("financialfree_deep_link", detail.toString());
+                    } catch (Exception ignored) {
+                    }
+                    return true;
+                }
+
+                if ("upi".equals(scheme) || "tez".equals(scheme) || "phonepe".equals(scheme)
+                    || "paytmmp".equals(scheme) || "mailto".equals(scheme)
+                    || "tel".equals(scheme) || "smsto".equals(scheme)) {
+                    if ("upi".equals(scheme)) {
+                        launchUpiChooserInternal(uri.toString());
+                    } else {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    return true;
+                }
+
+                String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
+                if ("appassets.androidplatform.net".equals(host)
+                    || host.endsWith("financialfree.vercel.app")
+                    || host.endsWith(".run.app")
+                    || host.contains("accounts.google.com")
+                    || host.endsWith(".firebaseapp.com")) {
+                    return false;
+                }
+
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    return true;
+                } catch (Exception ignored) {
+                    return false;
+                }
+            }
+
+            @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 if (assetLoader != null && request != null && request.getUrl() != null) {
                     String host = request.getUrl().getHost();
@@ -384,10 +510,12 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                webPageReady = true;
                 if (swipeRefresh != null) {
                     swipeRefresh.setRefreshing(false);
                 }
                 notifyWebPermissionsChanged();
+                flushPendingDeepLink();
             }
 
             @Override
@@ -462,6 +590,29 @@ public class MainActivity extends AppCompatActivity {
                 return true;
             }
         });
+    }
+
+    private boolean launchUpiChooserInternal(String upiUrl) {
+        try {
+            if (upiUrl == null || !upiUrl.toLowerCase(Locale.US).startsWith("upi://pay")) {
+                dispatchJsEvent("financialfree_upi_error", "{\"reason\":\"invalid_uri\"}");
+                return false;
+            }
+            Uri uri = Uri.parse(upiUrl);
+            Intent upiIntent = new Intent(Intent.ACTION_VIEW, uri);
+            PackageManager pm = getPackageManager();
+            List<ResolveInfo> handlers = pm.queryIntentActivities(upiIntent, PackageManager.MATCH_DEFAULT_ONLY);
+            if (handlers == null || handlers.isEmpty()) {
+                dispatchJsEvent("financialfree_upi_error", "{\"reason\":\"no_upi_app\"}");
+                return false;
+            }
+            Intent chooser = Intent.createChooser(upiIntent, "Complete Payment via UPI App");
+            upiPaymentLauncher.launch(chooser);
+            return true;
+        } catch (Exception e) {
+            dispatchJsEvent("financialfree_upi_error", "{\"reason\":\"launch_failed\"}");
+            return false;
+        }
     }
 
     private File createImageFile() throws IOException {
@@ -549,18 +700,26 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void createNotificationChannel() {
+    private void createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel channel = new NotificationChannel(
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager == null) return;
+
+            NotificationChannel alertsChannel = new NotificationChannel(
                 getString(R.string.notification_channel_id),
                 getString(R.string.notification_channel_name),
                 NotificationManager.IMPORTANCE_HIGH
             );
-            channel.setDescription("Payment alerts, receipt saves, and software update status");
-            NotificationManager manager = getSystemService(NotificationManager.class);
-            if (manager != null) {
-                manager.createNotificationChannel(channel);
-            }
+            alertsChannel.setDescription("Payment alerts, ledger reminders, and security notifications");
+            manager.createNotificationChannel(alertsChannel);
+
+            NotificationChannel updatesChannel = new NotificationChannel(
+                getString(R.string.notification_channel_updates_id),
+                getString(R.string.notification_channel_updates_name),
+                NotificationManager.IMPORTANCE_DEFAULT
+            );
+            updatesChannel.setDescription("FinancialFree software updates and release announcements");
+            manager.createNotificationChannel(updatesChannel);
         }
     }
 
@@ -572,26 +731,132 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
-        public boolean showNotification(String title, String body) {
+        public boolean openUpiIntent(String upiUrl) {
+            if (upiUrl == null || !upiUrl.toLowerCase(Locale.US).startsWith("upi://pay")) {
+                activity.dispatchJsEvent("financialfree_upi_error", "{\"reason\":\"invalid_uri\"}");
+                return false;
+            }
+            activity.runOnUiThread(() -> activity.launchUpiChooserInternal(upiUrl));
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean shareContent(String title, String text, String url) {
+            activity.runOnUiThread(() -> {
+                try {
+                    Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                    sendIntent.setType("text/plain");
+                    StringBuilder payload = new StringBuilder();
+                    if (text != null && !text.isEmpty()) {
+                        payload.append(text);
+                    }
+                    if (url != null && !url.isEmpty()) {
+                        if (payload.length() > 0) payload.append("\n");
+                        payload.append(url);
+                    }
+                    sendIntent.putExtra(Intent.EXTRA_SUBJECT, title != null ? title : "FinancialFree");
+                    sendIntent.putExtra(Intent.EXTRA_TEXT, payload.toString());
+                    Intent chooser = Intent.createChooser(sendIntent, title != null ? title : "Share via FinancialFree");
+                    activity.startActivity(chooser);
+                } catch (Exception ignored) {
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public String getNativeBuildInfo() {
+            try {
+                JSONObject json = new JSONObject();
+                json.put("versionName", APP_VERSION);
+                json.put("versionCode", VERSION_CODE);
+                json.put("packageName", activity.getPackageName());
+                json.put("playUpdateAvailable", activity.playUpdateAvailable);
+                json.put("sdkInt", Build.VERSION.SDK_INT);
+                return json.toString();
+            } catch (Exception e) {
+                return "{\"versionName\":\"6.5.0\",\"versionCode\":60500,\"playUpdateAvailable\":false}";
+            }
+        }
+
+        @JavascriptInterface
+        public void checkForPlayUpdate() {
+            activity.runOnUiThread(activity::launchPlayUpdateFlow);
+        }
+
+        @JavascriptInterface
+        public void triggerPlayReview() {
+            activity.runOnUiThread(() -> {
+                try {
+                    ReviewManager manager = ReviewManagerFactory.create(activity);
+                    manager.requestReviewFlow().addOnCompleteListener(task -> {
+                        if (task.isSuccessful()) {
+                            ReviewInfo reviewInfo = task.getResult();
+                            manager.launchReviewFlow(activity, reviewInfo);
+                        }
+                    });
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setSystemBarsAppearance(boolean isDark) {
+            activity.runOnUiThread(() -> {
+                try {
+                    Window window = activity.getWindow();
+                    WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+                    if (controller != null) {
+                        controller.setAppearanceLightStatusBars(!isDark);
+                        controller.setAppearanceLightNavigationBars(!isDark);
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getDevicePerformanceProfile() {
+            try {
+                ActivityManager am = (ActivityManager) activity.getSystemService(Context.ACTIVITY_SERVICE);
+                boolean lowRam = am != null && am.isLowRamDevice();
+                int memClass = am != null ? am.getMemoryClass() : 256;
+                JSONObject json = new JSONObject();
+                json.put("lowRam", lowRam);
+                json.put("memoryClassMB", memClass);
+                json.put("sdkInt", Build.VERSION.SDK_INT);
+                json.put("recommendReducedBlur", lowRam || memClass <= 128);
+                return json.toString();
+            } catch (Exception e) {
+                return "{\"lowRam\":false,\"memoryClassMB\":256,\"recommendReducedBlur\":false}";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean showCategorizedNotification(String title, String body, String category, String destinationUrl) {
             if (!activity.isNotificationGrantedInternal()) {
                 return false;
             }
-            activity.createNotificationChannel();
+            activity.createNotificationChannels();
+            String channelId = "updates".equalsIgnoreCase(category)
+                ? activity.getString(R.string.notification_channel_updates_id)
+                : activity.getString(R.string.notification_channel_id);
+
             Intent intent = new Intent(activity, MainActivity.class);
-            intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            if (destinationUrl != null && !destinationUrl.isEmpty()) {
+                intent.putExtra("destination_url", destinationUrl);
+            }
             PendingIntent pendingIntent = PendingIntent.getActivity(
                 activity,
-                0,
+                (int) (System.currentTimeMillis() & 0x7fff),
                 intent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
             );
 
-            NotificationCompat.Builder builder = new NotificationCompat.Builder(
-                activity,
-                activity.getString(R.string.notification_channel_id)
-            )
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(activity, channelId)
                 .setSmallIcon(R.drawable.app_logo_mark)
-                .setContentTitle(title != null ? title : "Financial Free")
+                .setContentTitle(title != null ? title : "FinancialFree")
                 .setContentText(body != null ? body : "")
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body != null ? body : ""))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -600,6 +865,11 @@ public class MainActivity extends AppCompatActivity {
 
             NotificationManagerCompat.from(activity).notify((int) (System.currentTimeMillis() & 0x7fffffff), builder.build());
             return true;
+        }
+
+        @JavascriptInterface
+        public boolean showNotification(String title, String body) {
+            return showCategorizedNotification(title, body, "general", null);
         }
 
         @JavascriptInterface
@@ -705,7 +975,7 @@ public class MainActivity extends AppCompatActivity {
         public boolean copyToClipboard(String text) {
             ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
             if (clipboard == null || text == null) return false;
-            clipboard.setPrimaryClip(ClipData.newPlainText("Financial Free", text));
+            clipboard.setPrimaryClip(ClipData.newPlainText("FinancialFree", text));
             return true;
         }
 

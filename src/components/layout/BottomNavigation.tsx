@@ -135,9 +135,9 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
           <button
             type="button"
             onClick={() => onSelectTab('dashboard')}
-            className={`relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
+            className={`android-ripple relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
               currentTab === 'dashboard'
-                ? 'text-blue-600 dark:text-blue-400 font-bold'
+                ? 'text-emerald-700 dark:text-emerald-400 font-bold'
                 : 'text-slate-700 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
@@ -155,9 +155,9 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
           <button
             type="button"
             onClick={() => onSelectTab('people')}
-            className={`relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer ${
+            className={`android-ripple relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
               currentTab === 'people'
-                ? 'text-blue-600 dark:text-blue-400 font-bold'
+                ? 'text-emerald-700 dark:text-emerald-400 font-bold'
                 : 'text-slate-700 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
@@ -188,9 +188,9 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
           <button
             type="button"
             onClick={() => onSelectTab('transactions')}
-            className={`relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
+            className={`android-ripple relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
               currentTab === 'transactions'
-                ? 'text-blue-600 dark:text-blue-400 font-bold'
+                ? 'text-emerald-700 dark:text-emerald-400 font-bold'
                 : 'text-slate-700 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
@@ -208,9 +208,9 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
           <button
             type="button"
             onClick={() => onSelectTab('reminders')}
-            className={`relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
+            className={`android-ripple relative flex-1 py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
               currentTab === 'reminders'
-                ? 'text-blue-600 dark:text-blue-400 font-bold'
+                ? 'text-emerald-700 dark:text-emerald-400 font-bold'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
           >
@@ -246,9 +246,9 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
               onClick={() => setIsMoreMenuOpen(prev => !prev)}
               aria-expanded={isMoreMenuOpen}
               aria-label="More Navigation Options"
-              className={`relative w-full py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
+              className={`android-ripple relative w-full py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
                 isMoreTabActive || isMoreMenuOpen
-                  ? 'text-blue-600 dark:text-blue-400 font-bold'
+                  ? 'text-emerald-700 dark:text-emerald-400 font-bold'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
@@ -260,15 +260,15 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                 />
               )}
               {isMoreTabActive && currentTab === 'shopping' ? (
-                <ShoppingBag size={19} className="stroke-[2.4] text-blue-600 dark:text-blue-400" />
+                <ShoppingBag size={19} className="stroke-[2.4] text-emerald-600 dark:text-emerald-400" />
               ) : isMoreTabActive && currentTab === 'settings' ? (
-                <Settings size={19} className="stroke-[2.4] text-blue-600 dark:text-blue-400" />
+                <Settings size={19} className="stroke-[2.4] text-emerald-600 dark:text-emerald-400" />
               ) : isMoreTabActive && currentTab === 'reports' ? (
-                <FileBarChart2 size={19} className="stroke-[2.4] text-blue-600 dark:text-blue-400" />
+                <FileBarChart2 size={19} className="stroke-[2.4] text-emerald-600 dark:text-emerald-400" />
               ) : isMoreTabActive && currentTab === 'monthly' ? (
-                <CalendarDays size={19} className="stroke-[2.4] text-blue-600 dark:text-blue-400" />
+                <CalendarDays size={19} className="stroke-[2.4] text-emerald-600 dark:text-emerald-400" />
               ) : isMoreTabActive && currentTab === 'yearly' ? (
-                <CalendarRange size={19} className="stroke-[2.4] text-blue-600 dark:text-blue-400" />
+                <CalendarRange size={19} className="stroke-[2.4] text-emerald-600 dark:text-emerald-400" />
               ) : (
                 <MoreHorizontal size={19} className="stroke-[1.8]" />
               )}
@@ -375,9 +375,9 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                           onSelectTab(tab.id);
                           setIsMoreMenuOpen(false);
                         }}
-                        className={`w-full flex items-center gap-3 p-2.5 rounded-2xl text-left transition-all cursor-pointer ${
+                        className={`android-ripple w-full flex items-center gap-3 p-2.5 rounded-2xl text-left transition-all cursor-pointer ${
                           isSelected
-                            ? 'bg-blue-600 text-white shadow-md'
+                            ? 'bg-emerald-600 text-white shadow-md'
                             : 'hover:bg-black/5 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200'
                         }`}
                       >
@@ -469,9 +469,9 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`relative px-3 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
+                className={`android-ripple relative px-3 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
                   isActive
-                    ? 'text-blue-600 dark:text-blue-400 font-bold'
+                    ? 'text-emerald-700 dark:text-emerald-400 font-bold'
                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
@@ -509,9 +509,9 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`relative px-2.5 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
+                className={`android-ripple relative px-2.5 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
                   isActive
-                    ? 'text-blue-600 dark:text-blue-400 font-bold'
+                    ? 'text-emerald-700 dark:text-emerald-400 font-bold'
                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
@@ -549,9 +549,9 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
               onClick={() => setIsDesktopMoreOpen(prev => !prev)}
               aria-expanded={isDesktopMoreOpen}
               aria-label="More Quick Tools"
-              className={`relative px-2.5 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
+              className={`android-ripple relative px-2.5 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-colors cursor-pointer min-h-[44px] ${
                 isDesktopMoreOpen
-                  ? 'text-blue-600 dark:text-blue-400 font-bold'
+                  ? 'text-emerald-700 dark:text-emerald-400 font-bold'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
@@ -575,8 +575,8 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                       Quick Tools
                     </span>
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400">
-                      v6.4.4
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
+                      v6.5.0
                     </span>
                   </div>
 

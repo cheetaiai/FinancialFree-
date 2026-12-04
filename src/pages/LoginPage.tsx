@@ -42,7 +42,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 }) => {
   const {
     login,
-    fastTrackApprove,
     register,
     sendPasswordReset,
     loginWithGoogle,
@@ -52,9 +51,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     isRedirecting
   } = useAuth();
   const { showToast } = useToast();
-  const { hasUpdateAvailable, isUpdateInstalled, latestVersion, openUpdateModal } = useAppUpdate();
+  const { hasUpdateAvailable, isUpdateInstalled, latestVersion } = useAppUpdate();
 
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [pendingDeepLinkPath] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem('ff_pending_deep_link');
+    } catch {
+      return null;
+    }
+  });
 
   // Login form state
   const [email, setEmail] = useState('');
@@ -69,7 +75,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
-  const [regAutoApprove, setRegAutoApprove] = useState(true);
 
   // Loading states
   const [isLoading, setIsLoading] = useState(false);
@@ -103,20 +108,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     submittedAt: string;
   } | null>(null);
   const [isCheckingApproval, setIsCheckingApproval] = useState(false);
-  const [isFastTracking, setIsFastTracking] = useState(false);
-
-  const handleFastTrackApprove = async () => {
-    if (!pendingApprovalInfo?.email) return;
-    try {
-      setIsFastTracking(true);
-      const ok = await fastTrackApprove(pendingApprovalInfo.email);
-      if (!ok) {
-        showToast('Could not fast-track approval. Please retry.', 'error');
-      }
-    } finally {
-      setIsFastTracking(false);
-    }
-  };
 
   const handleCheckApprovalStatus = async () => {
     if (!pendingApprovalInfo?.email) return;
@@ -203,8 +194,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       password: regPassword,
       name: regName.trim(),
       role: regRole,
-      adminKey: regAdminKey.trim(),
-      autoApprove: regAutoApprove
+      adminKey: regAdminKey.trim()
     });
 
     if (regResult.success) {
@@ -364,17 +354,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
               <div className="space-y-2 pt-1">
                 <LiquidButton
-                  variant="primary"
-                  size="md"
-                  onClick={handleFastTrackApprove}
-                  disabled={isFastTracking}
-                  icon={<Zap size={15} className={isFastTracking ? 'animate-bounce text-amber-300' : 'text-amber-300'} />}
-                  className="w-full font-bold shadow-lg shadow-emerald-500/25 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white cursor-pointer"
-                >
-                  {isFastTracking ? 'Fast-Tracking Approval...' : '⚡ Instant Approve & Enter App (Direct Access)'}
-                </LiquidButton>
-
-                <LiquidButton
                   variant="secondary"
                   size="md"
                   onClick={handleCheckApprovalStatus}
@@ -464,6 +443,19 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   >
                     <X size={14} />
                   </button>
+                </div>
+              )}
+
+              {pendingDeepLinkPath && (
+                <div className="p-3 rounded-2xl bg-emerald-500/12 border border-emerald-500/30 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5">
+                  <Link2 size={16} className="text-emerald-500 shrink-0 mt-0.5" />
+                  <div className="leading-relaxed">
+                    <strong>Link Redirect Ready:</strong> Sign in to continue to{' '}
+                    <code className="font-mono font-bold px-1 py-0.5 rounded bg-black/10 dark:bg-white/10">
+                      {pendingDeepLinkPath}
+                    </code>
+                    .
+                  </div>
                 </div>
               )}
 
@@ -580,7 +572,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
                 <Shield size={16} className="text-amber-500 shrink-0 mt-0.5" />
                 <div className="leading-relaxed">
-                  <strong>Account Access:</strong> Standard accounts wait for Admin Approval (or unlock immediately with Instant Direct Access). Administrator accounts require the Admin Security Key.
+                  <strong>Account Access:</strong> Standard accounts wait for Administrator approval unless auto-approved by workspace policy. Administrator accounts require the server-configured Admin Setup Key.
                 </div>
               </div>
 
@@ -670,7 +662,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     required={regRole === 'admin'}
                     value={regAdminKey}
                     onChange={e => setRegAdminKey(e.target.value)}
-                    placeholder={regRole === 'admin' ? 'Enter Admin Key (e.g. FinancialFree@321)' : 'Optional Admin Key'}
+                    placeholder={regRole === 'admin' ? 'Enter server Admin Setup Key' : 'Optional Admin Setup Key'}
                     className={`w-full pl-10 pr-4 py-2.5 rounded-2xl liquid-glass-secondary border ${
                       regRole === 'admin' ? 'border-amber-500/40 bg-amber-500/5' : 'border-slate-200/70 dark:border-white/10'
                     } text-slate-900 dark:text-white text-sm font-medium glass-input`}
@@ -719,24 +711,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </div>
               </div>
 
-              {/* Instant Direct Access Fast-Track Option */}
-              <label className="flex items-start gap-2.5 p-3 rounded-2xl liquid-glass-secondary border border-emerald-500/30 hover:border-emerald-500/50 cursor-pointer transition-colors">
-                <input
-                  type="checkbox"
-                  checked={regAutoApprove}
-                  onChange={e => setRegAutoApprove(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 cursor-pointer"
-                />
-                <div className="flex-1 text-left select-none">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
-                    <Zap size={13} className="text-amber-500 fill-amber-500" />
-                    <span>Instant Direct Access (Fast-Track Approval)</span>
-                  </div>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-                    Auto-approves account immediately upon registration without waiting for manual admin approval.
-                  </p>
-                </div>
-              </label>
+              <div className="p-3 rounded-2xl liquid-glass-secondary border border-emerald-500/25 text-[11px] text-slate-600 dark:text-slate-300 flex items-start gap-2">
+                <ShieldCheck size={14} className="text-emerald-500 shrink-0 mt-0.5" />
+                <span>
+                  Accounts are protected by PBKDF2 password hashing, Firebase Authentication, and Administrator RBAC.
+                </span>
+              </div>
 
               <LiquidButton
                 type="submit"
@@ -1040,9 +1020,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             }}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold bg-slate-900/90 hover:bg-slate-900 text-blue-300 hover:text-white border border-blue-500/30 transition-all cursor-pointer shadow-xl backdrop-blur-xl group"
           >
-            <Sparkles size={13} className="text-amber-400 animate-spin" />
-            <span>Update <strong className="font-extrabold text-white">{latestVersion}</strong> available (6.0 GB)</span>
-            <span className="text-[11px] text-blue-400 group-hover:text-blue-200 font-bold ml-1">• Login to Install →</span>
+            <Sparkles size={13} className="text-emerald-400" />
+            <span>FinancialFree <strong className="font-extrabold text-white">v{latestVersion.replace(/^v\.?/i, '')}</strong> available</span>
+            <span className="text-[11px] text-emerald-400 group-hover:text-emerald-200 font-bold ml-1">• Login to Install →</span>
           </button>
         </motion.div>
       )}

@@ -25,6 +25,7 @@ export const AppUpdateSettingsCard: React.FC = () => {
     isOfflineBundleCached,
     openUpdateModal,
     checkForUpdates,
+    triggerPlayInAppUpdate,
     resetUpdateForTesting,
     isDownloading,
     isAnalyzing
@@ -75,10 +76,13 @@ export const AppUpdateSettingsCard: React.FC = () => {
             <LiquidButton
               variant="secondary"
               size="sm"
-              onClick={checkForUpdates}
+              onClick={() => {
+                const invoked = triggerPlayInAppUpdate();
+                if (!invoked) void checkForUpdates();
+              }}
               icon={<RefreshCw size={13} />}
             >
-              Check Updates
+              Play Update Check
             </LiquidButton>
           )}
         </div>

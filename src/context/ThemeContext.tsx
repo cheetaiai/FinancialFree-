@@ -58,6 +58,18 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         } else {
           root.classList.remove('dark');
         }
+        try {
+          const metaTheme = document.querySelector('meta[name="theme-color"]');
+          if (metaTheme) {
+            metaTheme.setAttribute('content', isDark ? '#090d16' : '#f1f5f9');
+          }
+          const bridge = (window as unknown as {
+            FinancialFreeAndroid?: { setSystemBarsAppearance?: (dark: boolean) => void };
+          }).FinancialFreeAndroid;
+          bridge?.setSystemBarsAppearance?.(isDark);
+        } catch {
+          // Ignore non-native browser environments
+        }
       };
 
       // On initial page load, apply theme immediately without view transition animation

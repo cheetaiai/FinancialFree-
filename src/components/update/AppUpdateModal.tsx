@@ -473,7 +473,7 @@ export const AppUpdateModal: React.FC = () => {
                 {(isUpdateSuccess || isUpdateInstalled) && (
                   <a
                     href={offlineBundle?.apkDownloadUrl || '/api/download-apk'}
-                    download="financial-free-v6.4.4-release.apk"
+                    download="FinancialFree-v6.5.0-release.apk"
                     onClick={() => markApkDownloaded(latestVersion)}
                     className="px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black shadow-md flex items-center gap-1.5 transition-all"
                   >

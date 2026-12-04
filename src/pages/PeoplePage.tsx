@@ -25,7 +25,8 @@ import {
   Image as ImageIcon,
   X,
   QrCode,
-  Share2
+  Share2,
+  HandCoins
 } from 'lucide-react';
 import { LiquidGlassCard } from '../components/ui/LiquidGlassCard';
 import { LiquidButton } from '../components/ui/LiquidButton';
@@ -40,6 +41,7 @@ import { formatINR, formatIndianDate, getStatusBadgeConfig } from '../lib/format
 import { exportPeopleDirectoryPdf, exportPersonStatementPdf } from '../lib/pdfExport';
 import FinancialFreeDirectory from '../components/FinancialFreeDirectory';
 import { PersonQrCodeModal } from '../components/people/PersonQrCodeModal';
+import { PaymentRequestsModal } from '../components/payments/PaymentRequestsModal';
 import { ListRowSkeleton } from '../components/ui/LiquidSkeleton';
 
 interface PeoplePageProps {
@@ -87,8 +89,10 @@ export const PeoplePage: React.FC<PeoplePageProps> = ({
   // Receipt modal
   const [previewReceiptUrl, setPreviewReceiptUrl] = useState<string | null>(null);
 
-  // QR Code Modal
+  // QR Code Modal & Payment Requests Modal
   const [qrModalPerson, setQrModalPerson] = useState<Person | null>(null);
+  const [paymentRequestsPerson, setPaymentRequestsPerson] = useState<Person | null>(null);
+  const [isPaymentRequestsOpen, setIsPaymentRequestsOpen] = useState(false);
 
   const handleSharePerson = async (person: Person) => {
     const net = Number(person.net_balance ?? person.remaining_balance) || 0;
@@ -258,6 +262,17 @@ export const PeoplePage: React.FC<PeoplePageProps> = ({
               onClick={() => setQrModalPerson(person)}
             >
               QR Code
+            </LiquidButton>
+            <LiquidButton
+              variant="emerald"
+              size="sm"
+              icon={<HandCoins size={14} />}
+              onClick={() => {
+                setPaymentRequestsPerson(person);
+                setIsPaymentRequestsOpen(true);
+              }}
+            >
+              Request Pay
             </LiquidButton>
             <LiquidButton
               variant="secondary"
@@ -609,6 +624,17 @@ export const PeoplePage: React.FC<PeoplePageProps> = ({
             variant="secondary"
             size="sm"
             onClick={() => {
+              setPaymentRequestsPerson(null);
+              setIsPaymentRequestsOpen(true);
+            }}
+            icon={<HandCoins size={15} className="text-emerald-500" />}
+          >
+            Pay Requests
+          </LiquidButton>
+          <LiquidButton
+            variant="secondary"
+            size="sm"
+            onClick={() => {
               exportPeopleDirectoryPdf(filteredPeople, {
                 status: statusFilter,
                 category: categoryFilter,
@@ -827,6 +853,17 @@ export const PeoplePage: React.FC<PeoplePageProps> = ({
           setQrModalPerson(null);
           onOpenReturnModal(personId);
         }}
+      />
+
+      {/* Payment Requests & Tracked Links Modal */}
+      <PaymentRequestsModal
+        isOpen={isPaymentRequestsOpen}
+        onClose={() => {
+          setIsPaymentRequestsOpen(false);
+          setPaymentRequestsPerson(null);
+        }}
+        people={people}
+        initialPerson={paymentRequestsPerson}
       />
     </div>
   );

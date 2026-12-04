@@ -2,6 +2,7 @@
 import express from "express";
 import fs3 from "fs";
 import path3 from "path";
+import crypto2 from "crypto";
 import { execSync } from "child_process";
 
 // server/db.ts
@@ -155,18 +156,32 @@ function getDatabaseFilePaths() {
 }
 function hashPassword(password, salt) {
   const currentSalt = salt || crypto.randomBytes(16).toString("hex");
-  const hash = crypto.pbkdf2Sync(password, currentSalt, 1e3, 64, "sha512").toString("hex");
-  return { hash, salt: currentSalt };
+  const derived = crypto.scryptSync(password, currentSalt, 64).toString("hex");
+  return { hash: `scrypt:${derived}`, salt: currentSalt };
 }
 function verifyPassword(password, hash, salt) {
   try {
+    if (!password || !hash || !salt) return false;
+    if (hash.startsWith("scrypt:")) {
+      const expectedHex = hash.slice("scrypt:".length);
+      const derivedHex = crypto.scryptSync(password, salt, 64).toString("hex");
+      const a2 = Buffer.from(expectedHex, "hex");
+      const b2 = Buffer.from(derivedHex, "hex");
+      return a2.length === b2.length && crypto.timingSafeEqual(a2, b2);
+    }
     const checkHash = crypto.pbkdf2Sync(password, salt, 1e3, 64, "sha512").toString("hex");
-    return checkHash === hash;
+    const a = Buffer.from(hash, "hex");
+    const b = Buffer.from(checkHash, "hex");
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
   } catch {
     return false;
   }
 }
-var SESSION_SECRET = process.env.SESSION_SECRET || "financialfree_master_jwt_secret_2026_safe";
+var EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString("hex");
+var SESSION_SECRET = process.env.SESSION_SECRET || process.env.ADMIN_SETUP_KEY || `ff_${firebaseConfigProjectSeed()}_${EPHEMERAL_FALLBACK_SECRET}`;
+function firebaseConfigProjectSeed() {
+  return process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || "financialfreestudio";
+}
 function createSignedToken(userId, email) {
   const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1e3;
   const payloadStr = JSON.stringify({ userId, email, expiresAt });
@@ -228,7 +243,11 @@ var DatabaseService = class {
       reminders: [],
       shopping_spends: [],
       public_shares: [],
-      notifications: []
+      notifications: [],
+      payment_requests: [],
+      audit_logs: [],
+      crash_reports: [],
+      support_tickets: []
     };
     this.sessions = /* @__PURE__ */ new Map();
     this.isCloudSynced = false;
@@ -259,7 +278,11 @@ var DatabaseService = class {
                 reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
                 shopping_spends: Array.isArray(parsed.shopping_spends) ? parsed.shopping_spends : [],
                 public_shares: Array.isArray(parsed.public_shares) ? parsed.public_shares : [],
-                notifications: Array.isArray(parsed.notifications) ? parsed.notifications : []
+                notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+                payment_requests: Array.isArray(parsed.payment_requests) ? parsed.payment_requests : [],
+                audit_logs: Array.isArray(parsed.audit_logs) ? parsed.audit_logs : [],
+                crash_reports: Array.isArray(parsed.crash_reports) ? parsed.crash_reports : [],
+                support_tickets: Array.isArray(parsed.support_tickets) ? parsed.support_tickets : []
               };
               break;
             }
@@ -462,17 +485,29 @@ var DatabaseService = class {
       account_number: accountNumber,
       name: user.name || user.email.split("@")[0],
       phone: user.phone || "",
+      upi_id: user.upi_id || "",
       role: user.role || "user",
       email_verified: !!user.email_verified,
       approval_status: user.approval_status || "approved",
       avatar_url: user.avatar_url,
+      mfa_enabled: Boolean(user.mfa_enabled),
+      firebase_uid: user.firebase_uid,
       created_at: user.created_at,
       updated_at: user.updated_at,
       ...overrides
     };
   }
+  getAdminAliases() {
+    return [
+      "startup.cheetaiaistudio.com@gmail.com",
+      "financifinancial@free.com",
+      "financial@free.com",
+      "financialfree@com",
+      "noorjahan77027@gmail.com"
+    ];
+  }
   ensureAdminCredentials() {
-    const auth = hashPassword("FinancialFree@321");
+    const envSetupKey = (process.env.ADMIN_SETUP_KEY || "").trim();
     const adminDefs = [
       {
         id: "usr_admin_cheeta",
@@ -538,8 +573,10 @@ var DatabaseService = class {
         this.ensureAccountNumber(existingUser);
         if (!hadAcc && existingUser.account_number) userChanged = true;
         if (!existingUser.password_hash || !existingUser.salt) {
-          existingUser.password_hash = auth.hash;
-          existingUser.salt = auth.salt;
+          const seedPass = envSetupKey || crypto.randomBytes(24).toString("hex");
+          const seededAuth = hashPassword(seedPass);
+          existingUser.password_hash = seededAuth.hash;
+          existingUser.salt = seededAuth.salt;
           userChanged = true;
         }
         if (userChanged) {
@@ -548,6 +585,8 @@ var DatabaseService = class {
           updatedUsers.push(existingUser);
         }
       } else {
+        const seedPass = envSetupKey || crypto.randomBytes(24).toString("hex");
+        const seededAuth = hashPassword(seedPass);
         const newAdmin = {
           id: def.id,
           email: def.email,
@@ -556,8 +595,8 @@ var DatabaseService = class {
           role: def.role,
           email_verified: def.email_verified,
           approval_status: "approved",
-          password_hash: auth.hash,
-          salt: auth.salt,
+          password_hash: seededAuth.hash,
+          salt: seededAuth.salt,
           created_at: (/* @__PURE__ */ new Date()).toISOString(),
           updated_at: (/* @__PURE__ */ new Date()).toISOString()
         };
@@ -584,7 +623,8 @@ var DatabaseService = class {
     }
   }
   seedInitialData() {
-    const defaultAuth = hashPassword("FinancialFree@321");
+    const seedPass = (process.env.ADMIN_SETUP_KEY || "").trim() || crypto.randomBytes(24).toString("hex");
+    const defaultAuth = hashPassword(seedPass);
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
     const user1 = {
       id: "usr_admin_cheeta",
@@ -593,6 +633,7 @@ var DatabaseService = class {
       phone: "+91 9876543210",
       role: "admin",
       email_verified: true,
+      approval_status: "approved",
       password_hash: defaultAuth.hash,
       salt: defaultAuth.salt,
       created_at: nowIso,
@@ -606,6 +647,7 @@ var DatabaseService = class {
       phone: "+91 9988776655",
       role: "admin",
       email_verified: true,
+      approval_status: "approved",
       password_hash: defaultAuth.hash,
       salt: defaultAuth.salt,
       created_at: nowIso,
@@ -619,6 +661,7 @@ var DatabaseService = class {
       phone: "+91 7702700000",
       role: "admin",
       email_verified: true,
+      approval_status: "approved",
       password_hash: defaultAuth.hash,
       salt: defaultAuth.salt,
       created_at: nowIso,
@@ -630,8 +673,20 @@ var DatabaseService = class {
       verificationCodes: [],
       people: [],
       transactions: [],
-      reminders: []
+      reminders: [],
+      shopping_spends: [],
+      public_shares: [],
+      notifications: [],
+      payment_requests: [],
+      audit_logs: [],
+      crash_reports: [],
+      support_tickets: []
     };
+  }
+  getAdminSetupStatus() {
+    const hasEnvAdminKey = Boolean((process.env.ADMIN_SETUP_KEY || "").trim());
+    const hasConfiguredAdmin = this.data.users.some((u) => u.role === "admin" && u.email_verified);
+    return { hasEnvAdminKey, hasConfiguredAdmin };
   }
   // --- Auth & Admin Methods ---
   login(email, password) {
@@ -642,25 +697,14 @@ var DatabaseService = class {
     let user = this.data.users.find(
       (u) => u.email.toLowerCase() === cleanEmail || cleanEmail === "financial@free.com" && u.email.toLowerCase() === "financifinancial@free.com" || cleanEmail === "financifinancial@free.com" && u.email.toLowerCase() === "financial@free.com"
     );
-    const adminAliases = [
-      "startup.cheetaiaistudio.com@gmail.com",
-      "financifinancial@free.com",
-      "financial@free.com",
-      "financialfree@com",
-      "noorjahan77027@gmail.com"
-    ];
-    if (!user) {
-      if (adminAliases.includes(cleanEmail)) {
-        user = this.data.users.find((u) => u.email.toLowerCase() === cleanEmail);
-      }
-    }
     if (!user) return null;
+    const envAdminKey = (process.env.ADMIN_SETUP_KEY || "").trim();
     let isValid = verifyPassword(cleanPassword, user.password_hash, user.salt);
-    const isMasterPassword = cleanPassword.toLowerCase() === "financialfree@321" || cleanPassword === "FinancialFree@321";
-    if (!isValid && (user.role === "admin" || adminAliases.includes(user.email.toLowerCase())) && isMasterPassword) {
+    if (!isValid && user.role === "admin" && envAdminKey && cleanPassword === envAdminKey) {
       isValid = true;
     }
     if (!isValid) return null;
+    const adminAliases = this.getAdminAliases();
     const isPreApprovedAdmin = adminAliases.includes(cleanEmail);
     const isAdmin = user.role === "admin" || isPreApprovedAdmin;
     if (!isAdmin) {
@@ -682,7 +726,7 @@ var DatabaseService = class {
     this.sessions.set(token, { userId: user.id, email: user.email, expiresAt });
     return {
       token,
-      user: this.formatSafeUser(user, { role: user.role || "admin" })
+      user: this.formatSafeUser(user, { role: user.role || "user" })
     };
   }
   register(data) {
@@ -697,31 +741,22 @@ var DatabaseService = class {
       throw new Error("Password must be at least 6 characters long");
     }
     this.ensureAdminCredentials();
-    const adminAliases = [
-      "startup.cheetaiaistudio.com@gmail.com",
-      "financifinancial@free.com",
-      "financial@free.com",
-      "financialfree@com",
-      "noorjahan77027@gmail.com"
-    ];
+    const adminAliases = this.getAdminAliases();
     const isSelectingAdmin = data.role === "admin";
-    const masterKey = "FinancialFree@321";
+    const envAdminKey = (process.env.ADMIN_SETUP_KEY || "").trim();
     const enteredKey = (data.adminKey || "").trim();
-    const adminAccounts = this.data.users.filter((u) => u.role === "admin" || adminAliases.includes(u.email.toLowerCase()));
-    const isValidAdminKey = enteredKey === masterKey || adminAccounts.some(
-      (adminUser) => verifyPassword(enteredKey, adminUser.password_hash, adminUser.salt)
-    );
+    const adminAccounts = this.data.users.filter((u) => u.role === "admin");
+    const isValidAdminKey = Boolean(enteredKey) && (envAdminKey && enteredKey === envAdminKey || adminAccounts.some((adminUser) => verifyPassword(enteredKey, adminUser.password_hash, adminUser.salt)));
     const isPreApprovedAdmin = adminAliases.includes(cleanEmail);
-    if (isSelectingAdmin && !isValidAdminKey && !isPreApprovedAdmin) {
-      throw new Error("Admin Key required: To create an Administrator account, you must provide a valid Admin Security Key.");
+    if (isSelectingAdmin && !isValidAdminKey) {
+      throw new Error("Valid server-configured ADMIN_SETUP_KEY or active administrator verification is required to register an Administrator account.");
     }
     const existing = this.data.users.find((u) => u.email.toLowerCase() === cleanEmail);
     if (existing) {
       throw new Error("An account with this email address already exists. Please sign in instead.");
     }
-    const isAutoApproved = data.autoApprove === true || isPreApprovedAdmin || isSelectingAdmin && isValidAdminKey;
-    const targetRole = isSelectingAdmin && (isValidAdminKey || isPreApprovedAdmin) || isPreApprovedAdmin ? "admin" : data.role || "user";
-    const isApprovedAdminRole = isAutoApproved;
+    const isAutoApproved = isSelectingAdmin && isValidAdminKey || data.autoApprove === true && isValidAdminKey;
+    const targetRole = isSelectingAdmin && isValidAdminKey || isPreApprovedAdmin ? "admin" : "user";
     const approvalStatus = isAutoApproved ? "approved" : "pending";
     const auth = hashPassword(data.password);
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
@@ -732,8 +767,9 @@ var DatabaseService = class {
       account_number: this.generateAccountNumber(`${newUserId}:${cleanEmail}`),
       name: data.name?.trim() || cleanEmail.split("@")[0],
       phone: "",
+      upi_id: "",
       role: targetRole,
-      email_verified: isApprovedAdminRole,
+      email_verified: isAutoApproved,
       approval_status: approvalStatus,
       password_hash: auth.hash,
       salt: auth.salt,
@@ -744,7 +780,7 @@ var DatabaseService = class {
     this.saveToFile();
     firestoreRest.setDoc("users", newUser.id, newUser).catch(() => {
     });
-    if (!isApprovedAdminRole) {
+    if (!isAutoApproved) {
       return {
         token: "",
         requires_approval: true,
@@ -909,6 +945,14 @@ var DatabaseService = class {
     }
     if (updates.name !== void 0) user.name = updates.name.trim();
     if (updates.phone !== void 0) user.phone = updates.phone.trim();
+    if (updates.upi_id !== void 0) {
+      const cleanUpi = updates.upi_id.trim();
+      if (cleanUpi && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9._-]{2,64}$/.test(cleanUpi)) {
+        throw new Error("Please enter a valid UPI ID (e.g. name@bank or number@upi).");
+      }
+      user.upi_id = cleanUpi;
+    }
+    if (updates.mfa_enabled !== void 0) user.mfa_enabled = Boolean(updates.mfa_enabled);
     if (updates.avatar_url !== void 0) user.avatar_url = updates.avatar_url;
     this.ensureAccountNumber(user);
     user.updated_at = (/* @__PURE__ */ new Date()).toISOString();
@@ -916,6 +960,26 @@ var DatabaseService = class {
     firestoreRest.setDoc("users", userId, user).catch(() => {
     });
     return this.formatSafeUser(user);
+  }
+  deleteOwnAccount(userId) {
+    const index = this.data.users.findIndex((u) => u.id === userId);
+    if (index === -1) {
+      throw new Error("User account not found.");
+    }
+    const target = this.data.users[index];
+    const adminCount = this.data.users.filter((u) => u.role === "admin").length;
+    if (target.role === "admin" && adminCount <= 1) {
+      throw new Error("Cannot delete the only remaining administrator account.");
+    }
+    this.data.users.splice(index, 1);
+    for (const [tok, sess] of this.sessions.entries()) {
+      if (sess.userId === userId) this.sessions.delete(tok);
+    }
+    this.recordAuditLog(userId, target.email, "USER_ACCOUNT_DELETED", "user", userId, `Account ${target.email} deleted by owner`);
+    this.saveToFile();
+    firestoreRest.deleteDoc("users", userId).catch(() => {
+    });
+    return { success: true, message: "Account deleted permanently." };
   }
   createVerificationCode(email, type) {
     const cleanEmail = email.trim().toLowerCase();
@@ -1102,19 +1166,22 @@ var DatabaseService = class {
   loginWithFirebase(firebaseData) {
     const email = (firebaseData.email || `${firebaseData.uid}@financialfree.app`).trim().toLowerCase();
     this.ensureAdminCredentials();
-    let user = this.data.users.find((u) => u.email.toLowerCase() === email || u.id === `usr_fb_${firebaseData.uid}`);
+    let user = this.data.users.find((u) => u.email.toLowerCase() === email || u.id === `usr_fb_${firebaseData.uid}` || u.firebase_uid === firebaseData.uid);
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const isVerifiedAdminEmail = Boolean(firebaseData.emailVerified) && this.getAdminAliases().includes(email);
     if (!user) {
       const auth = hashPassword(crypto.randomBytes(16).toString("hex"));
       const newId = `usr_fb_${firebaseData.uid}`;
       user = {
         id: newId,
+        firebase_uid: firebaseData.uid,
         email,
         account_number: this.generateAccountNumber(`${newId}:${email}`),
         name: firebaseData.displayName || email.split("@")[0],
         phone: "",
-        role: "user",
-        email_verified: true,
+        upi_id: "",
+        role: isVerifiedAdminEmail ? "admin" : "user",
+        email_verified: Boolean(firebaseData.emailVerified ?? true),
         approval_status: "approved",
         password_hash: auth.hash,
         salt: auth.salt,
@@ -1126,7 +1193,26 @@ var DatabaseService = class {
       firestoreRest.setDoc("users", user.id, user).catch(() => {
       });
     } else {
+      let dirty = false;
+      if (!user.firebase_uid) {
+        user.firebase_uid = firebaseData.uid;
+        dirty = true;
+      }
+      if (isVerifiedAdminEmail && user.role !== "admin") {
+        user.role = "admin";
+        dirty = true;
+      }
+      if (firebaseData.emailVerified && !user.email_verified) {
+        user.email_verified = true;
+        dirty = true;
+      }
       this.ensureAccountNumber(user);
+      if (dirty) {
+        user.updated_at = nowIso;
+        this.saveToFile();
+        firestoreRest.setDoc("users", user.id, user).catch(() => {
+        });
+      }
     }
     const token = createSignedToken(user.id, user.email);
     const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1e3;
@@ -1183,10 +1269,7 @@ var DatabaseService = class {
   changePassword(userId, currentPass, newPass) {
     const user = this.data.users.find((u) => u.id === userId);
     if (!user) return { success: false, message: "User not found" };
-    let isMatch = verifyPassword(currentPass, user.password_hash, user.salt);
-    if (!isMatch && user.role === "admin" && (currentPass === "FinancialFree@321" || currentPass.toLowerCase() === "financialfree@321")) {
-      isMatch = true;
-    }
+    const isMatch = verifyPassword(currentPass, user.password_hash, user.salt);
     if (!isMatch) {
       return { success: false, message: "Current password is incorrect" };
     }
@@ -2465,30 +2548,40 @@ var DatabaseService = class {
     }
     return false;
   }
-  // ================= PUBLIC SHARE LINK (MONEY GIVEN & TAKEN ONLY) =================
+  // ================= PUBLIC SHARE LINK (SANITIZED & EXPIRING) =================
+  resolveShareBaseUrl() {
+    const custom = (process.env.VITE_CUSTOM_APP_DOMAIN || process.env.APP_URL || "").trim().replace(/\/+$/, "");
+    if (custom && custom.startsWith("http")) return custom;
+    return "https://financialfree.vercel.app";
+  }
   createPublicShare(data) {
     if (!this.data.public_shares) {
       this.data.public_shares = [];
     }
-    const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-    let shareId = "";
-    for (let i = 0; i < 10; i++) {
-      shareId += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
+    const shareId = crypto.randomBytes(6).toString("hex");
     const net = Number(data.netBalance) || 0;
     const status = net > 0 ? "receivable" : net < 0 ? "payable" : "settled";
+    const ttlDays = Math.min(Math.max(Number(data.expiresInDays) || 30, 1), 365);
+    const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1e3).toISOString();
+    const kind = data.kind || "ledger";
     const shareRecord = {
       shareId,
+      kind,
       userId: data.userId,
       personId: data.personId,
-      personName: data.personName || "Statement",
+      personName: data.personName || "FinancialFree Record",
+      recipientName: data.recipientName || data.personName,
+      upiId: data.upiId || void 0,
+      referenceCode: data.referenceCode || void 0,
       totalGiven: Number(data.totalGiven) || 0,
       totalReturned: Number(data.totalReturned) || 0,
       netBalance: net,
       currency: data.currency || "INR",
       status,
-      note: data.note || "",
-      transactions: Array.isArray(data.transactions) ? data.transactions.map((t) => ({
+      note: (data.note || "").slice(0, 320),
+      expiresAt,
+      isExpired: false,
+      transactions: Array.isArray(data.transactions) ? data.transactions.slice(0, 100).map((t) => ({
         id: t.id,
         date: t.date || (/* @__PURE__ */ new Date()).toISOString().split("T")[0],
         type: t.type === "given" || t.type === "lent" ? "given" : "returned",
@@ -2496,7 +2589,8 @@ var DatabaseService = class {
         category: t.category,
         notes: t.notes || ""
       })) : [],
-      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     };
     this.data.public_shares.unshift(shareRecord);
     if (this.data.public_shares.length > 500) {
@@ -2505,153 +2599,348 @@ var DatabaseService = class {
     this.saveToFile();
     firestoreRest.setDoc("public_shares", shareRecord.shareId, shareRecord).catch(() => {
     });
+    const pathPrefix = kind === "payment_request" && shareRecord.referenceCode ? `/pay/${encodeURIComponent(shareRecord.referenceCode)}` : `/share/${encodeURIComponent(shareId)}`;
     return {
       shareId,
-      shareUrl: `https://financialfree.vercel.app/${shareId}`,
+      shareUrl: `${this.resolveShareBaseUrl()}${pathPrefix}`,
       data: shareRecord
     };
   }
-  // Immortal Real-Time Auto-Updating Public Share Resolver
-  getPublicShare(shareId, hints) {
+  getPublicShare(shareId) {
     if (!shareId) return null;
-    const cleanId = shareId.trim().toLowerCase();
-    const rawId = cleanId.replace(/^share_/, "");
-    const hintP = (hints?.p || "").trim().toLowerCase();
-    const hintN = (hints?.n || "").trim().toLowerCase();
-    let found = (this.data.public_shares || []).find(
-      (s) => s.shareId.toLowerCase() === cleanId || s.shareId.toLowerCase() === rawId || s.personId && (s.personId.toLowerCase() === cleanId || s.personId.toLowerCase() === rawId || hintP && s.personId.toLowerCase() === hintP) || hintN && s.personName.toLowerCase() === hintN
+    const cleanId = shareId.trim().toLowerCase().replace(/^share_/, "");
+    if (!/^[a-z0-9_-]{4,64}$/.test(cleanId)) return null;
+    const found = (this.data.public_shares || []).find(
+      (s) => s.shareId.toLowerCase() === cleanId || s.referenceCode && s.referenceCode.toLowerCase() === cleanId
     );
-    if (!found) {
-      const matchedPerson = (this.data.people || []).find((p) => {
-        const pId = p.id.toLowerCase();
-        const pName = p.full_name.toLowerCase();
-        const pNameCompact = pName.replace(/\s+/g, "");
-        return pId === cleanId || pId === rawId || hintP && pId === hintP || pName === cleanId || pNameCompact === cleanId || hintN && (pName === hintN || pNameCompact === hintN);
-      });
-      if (matchedPerson) {
-        found = {
-          shareId: cleanId,
-          userId: matchedPerson.user_id,
-          personId: matchedPerson.id,
-          personName: matchedPerson.full_name,
-          totalGiven: Number(matchedPerson.total_given) || 0,
-          totalReturned: Number(matchedPerson.total_returned) || 0,
-          netBalance: Number(matchedPerson.remaining_balance) || 0,
-          currency: "INR",
-          status: (Number(matchedPerson.remaining_balance) || 0) > 0 ? "receivable" : "settled",
-          note: "Verified Statement of Money Given & Taken",
-          transactions: [],
-          createdAt: matchedPerson.created_at || (/* @__PURE__ */ new Date()).toISOString()
+    if (!found) return null;
+    const isExpired = Boolean(found.expiresAt && Date.now() > Date.parse(found.expiresAt));
+    if (isExpired) {
+      return {
+        ...found,
+        isExpired: true,
+        transactions: []
+      };
+    }
+    if (found.kind === "ledger" && found.personId) {
+      const livePerson = (this.data.people || []).find((p) => p.id === found.personId);
+      if (livePerson) {
+        const liveTxs = (this.data.transactions || []).filter((t) => t.person_id === livePerson.id).slice().sort((a, b) => new Date(b.transaction_date).getTime() - new Date(a.transaction_date).getTime());
+        let liveGiven = 0;
+        let liveReturned = 0;
+        const formattedTxs = liveTxs.map((t) => {
+          const amt = Number(t.amount) || 0;
+          if (t.transaction_type === "given") liveGiven += amt;
+          else if (t.transaction_type === "returned") liveReturned += amt;
+          return {
+            id: t.id,
+            date: t.transaction_date || (/* @__PURE__ */ new Date()).toISOString().split("T")[0],
+            type: t.transaction_type,
+            amount: amt,
+            category: t.category,
+            notes: t.notes || t.purpose || ""
+          };
+        });
+        const liveNet = Math.round((liveGiven - liveReturned) * 100) / 100;
+        return {
+          ...found,
+          personName: livePerson.full_name,
+          totalGiven: Math.round(liveGiven * 100) / 100,
+          totalReturned: Math.round(liveReturned * 100) / 100,
+          netBalance: liveNet,
+          status: liveNet > 0 ? "receivable" : liveNet < 0 ? "payable" : "settled",
+          transactions: formattedTxs,
+          isExpired: false
         };
       }
     }
-    if (!found && (cleanId === "ledger" || cleanId === "all")) {
-      const allPeople = this.data.people || [];
-      const allTxs = this.data.transactions || [];
-      let totalGiven = 0;
-      let totalReturned = 0;
-      allTxs.forEach((t) => {
-        const amt = Number(t.amount) || 0;
-        if (t.transaction_type === "given") totalGiven += amt;
-        else if (t.transaction_type === "returned") totalReturned += amt;
-      });
-      const net = totalGiven - totalReturned;
-      found = {
-        shareId: "ledger",
-        personName: "Overall Ledger Statement",
-        totalGiven,
-        totalReturned,
-        netBalance: net,
-        currency: "INR",
-        status: net > 0 ? "receivable" : "settled",
-        note: `Summary statement across ${allPeople.length} counterparties`,
-        transactions: allTxs.slice(0, 50).map((t) => ({
-          id: t.id,
-          date: t.transaction_date,
-          type: t.transaction_type,
-          amount: Number(t.amount) || 0,
-          category: t.category,
-          notes: t.notes || ""
-        })),
-        createdAt: (/* @__PURE__ */ new Date()).toISOString()
-      };
-    }
-    if (!found && (hintN || hintP)) {
-      found = {
-        shareId: cleanId,
-        personId: hintP || cleanId,
-        personName: hints?.n || "Verified Counterparty",
-        totalGiven: 0,
-        totalReturned: 0,
-        netBalance: 0,
-        currency: "INR",
-        status: "settled",
-        note: "Live Statement",
-        transactions: [],
-        createdAt: (/* @__PURE__ */ new Date()).toISOString()
-      };
-    }
-    if (!found) return null;
-    const targetPersonId = found.personId || cleanId;
-    const targetPersonName = found.personName;
-    const livePerson = (this.data.people || []).find(
-      (p) => p.id === targetPersonId || p.full_name.toLowerCase() === targetPersonName.toLowerCase()
-    );
-    const liveTxs = (this.data.transactions || []).filter((t) => t.person_id && (t.person_id === targetPersonId || livePerson && t.person_id === livePerson.id) || t.person_name && t.person_name.toLowerCase() === targetPersonName.toLowerCase()).slice().sort((a, b) => new Date(b.transaction_date).getTime() - new Date(a.transaction_date).getTime());
-    let liveGiven = 0;
-    let liveReturned = 0;
-    const formattedTxs = liveTxs.map((t) => {
-      const amt = Number(t.amount) || 0;
-      if (t.transaction_type === "given") liveGiven += amt;
-      else if (t.transaction_type === "returned") liveReturned += amt;
-      return {
-        id: t.id,
-        date: t.transaction_date || t.created_at?.split("T")[0] || (/* @__PURE__ */ new Date()).toISOString().split("T")[0],
-        type: t.transaction_type,
-        amount: amt,
-        category: t.category,
-        notes: t.notes || t.purpose || ""
-      };
-    });
-    if (liveTxs.length === 0 && livePerson) {
-      liveGiven = Number(livePerson.total_given) || 0;
-      liveReturned = Number(livePerson.total_returned) || 0;
-    }
-    const liveNet = liveGiven - liveReturned;
-    const liveStatus = liveNet > 0 ? "receivable" : liveNet < 0 ? "payable" : "settled";
-    const updatedRecord = {
-      ...found,
-      personName: livePerson?.full_name || found.personName,
-      totalGiven: liveGiven,
-      totalReturned: liveReturned,
-      netBalance: liveNet,
-      status: liveStatus,
-      transactions: formattedTxs.length > 0 ? formattedTxs : found.transactions || []
-    };
-    if (!this.data.public_shares) this.data.public_shares = [];
-    const existingIndex = this.data.public_shares.findIndex((s) => s.shareId === updatedRecord.shareId);
-    if (existingIndex >= 0) {
-      this.data.public_shares[existingIndex] = updatedRecord;
-    } else {
-      this.data.public_shares.unshift(updatedRecord);
-    }
-    return updatedRecord;
+    return { ...found, isExpired: false };
   }
-  // ================= ADMIN BROADCAST NOTIFICATIONS =================
+  // ================= TRACKED PAYMENT REQUESTS & UPI LIFECYCLE =================
+  expireStalePaymentRequests() {
+    if (!this.data.payment_requests) {
+      this.data.payment_requests = [];
+      return;
+    }
+    const nowMs = Date.now();
+    let changed = false;
+    for (const pr of this.data.payment_requests) {
+      if ((pr.status === "Pending" || pr.status === "Processing") && pr.expires_at && nowMs > Date.parse(pr.expires_at)) {
+        pr.status = "Expired";
+        pr.status_note = "Payment request validity window elapsed.";
+        pr.updated_at = (/* @__PURE__ */ new Date()).toISOString();
+        changed = true;
+        firestoreRest.setDoc("payment_requests", pr.id, pr).catch(() => {
+        });
+      }
+    }
+    if (changed) this.saveToFile();
+  }
+  createPaymentRequest(user, payload) {
+    this.expireStalePaymentRequests();
+    if (!this.data.payment_requests) this.data.payment_requests = [];
+    if (payload.idempotencyKey) {
+      const existing = this.data.payment_requests.find(
+        (r) => r.user_id === user.id && r.idempotency_key === payload.idempotencyKey
+      );
+      if (existing) return existing;
+    }
+    const amount = Number(payload.amount);
+    if (!isFinite(amount) || amount <= 0 || amount > 1e7) {
+      throw new Error("Payment request amount must be greater than zero.");
+    }
+    const recipientName = (payload.recipientName || user.name || "FinancialFree Recipient").trim();
+    const recipientUpi = (payload.recipientUpiId || user.upi_id || "").trim();
+    if (recipientUpi && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9._-]{2,64}$/.test(recipientUpi)) {
+      throw new Error("Invalid recipient UPI ID format (expected format: name@bank).");
+    }
+    const hours = Math.min(Math.max(Number(payload.expiresInHours) || 72, 1), 720);
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const expiresAt = new Date(Date.now() + hours * 60 * 60 * 1e3).toISOString();
+    const id = `pr_${crypto.randomBytes(8).toString("hex")}`;
+    const reference = `FFPR-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+    const shareCreated = this.createPublicShare({
+      userId: user.id,
+      kind: "payment_request",
+      personId: payload.personId,
+      personName: recipientName,
+      recipientName,
+      upiId: recipientUpi || void 0,
+      referenceCode: reference,
+      totalGiven: amount,
+      totalReturned: 0,
+      netBalance: amount,
+      currency: payload.currency || "INR",
+      note: payload.description || `Payment request ${reference}`,
+      expiresInDays: Math.ceil(hours / 24),
+      transactions: []
+    });
+    const record = {
+      id,
+      reference,
+      user_id: user.id,
+      creator_name: user.name || user.email,
+      person_id: payload.personId,
+      recipient_name: recipientName,
+      recipient_phone: payload.recipientPhone?.trim() || "",
+      recipient_upi_id: recipientUpi || void 0,
+      payer_name: payload.payerName?.trim() || void 0,
+      amount: Math.round(amount * 100) / 100,
+      currency: payload.currency || "INR",
+      description: (payload.description || "Payment request via FinancialFree").trim().slice(0, 240),
+      status: "Pending",
+      share_id: shareCreated.shareId,
+      share_url: `${this.resolveShareBaseUrl()}/pay/${reference}`,
+      idempotency_key: payload.idempotencyKey,
+      expires_at: expiresAt,
+      created_at: nowIso,
+      updated_at: nowIso
+    };
+    this.data.payment_requests.unshift(record);
+    this.recordAuditLog(user.id, user.email, "PAYMENT_REQUEST_CREATED", "payment_request", record.id, `Created ${reference} for \u20B9${record.amount}`);
+    this.saveToFile();
+    firestoreRest.setDoc("payment_requests", record.id, record).catch(() => {
+    });
+    return record;
+  }
+  getPaymentRequests(userId, role) {
+    this.expireStalePaymentRequests();
+    const list = this.data.payment_requests || [];
+    if (role === "admin") {
+      return list.slice().sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    }
+    return list.filter((r) => r.user_id === userId).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  }
+  getPaymentRequestByRef(reference, requester) {
+    this.expireStalePaymentRequests();
+    const clean = (reference || "").trim().toUpperCase();
+    const found = (this.data.payment_requests || []).find(
+      (r) => r.reference.toUpperCase() === clean || r.id.toUpperCase() === clean
+    );
+    if (!found) return null;
+    if (requester && (requester.role === "admin" || requester.id === found.user_id)) {
+      return found;
+    }
+    return {
+      ...found,
+      recipient_phone: void 0,
+      idempotency_key: void 0
+    };
+  }
+  updatePaymentRequestStatus(reference, actor, payload) {
+    this.expireStalePaymentRequests();
+    const clean = (reference || "").trim().toUpperCase();
+    const record = (this.data.payment_requests || []).find(
+      (r) => r.reference.toUpperCase() === clean || r.id.toUpperCase() === clean
+    );
+    if (!record) throw new Error("Payment request not found.");
+    if (record.status === "Expired") throw new Error("This payment request has expired.");
+    if (record.status === "Cancelled") throw new Error("This payment request has been cancelled.");
+    const nextStatus = payload.status;
+    const isOwnerOrAdmin = Boolean(actor && (actor.role === "admin" || actor.id === record.user_id));
+    if (nextStatus === "Completed" && !isOwnerOrAdmin) {
+      throw new Error("Forbidden: Only the request creator or an administrator can confirm completion without external PSP webhook verification.");
+    }
+    if (nextStatus === "Cancelled" && !isOwnerOrAdmin && payload.upiResponseCode !== "USER_CANCELLED") {
+      throw new Error("Forbidden: Only the request creator or an administrator can cancel this payment request.");
+    }
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    record.status = nextStatus;
+    if (payload.upiAppPackage) record.upi_app_package = payload.upiAppPackage;
+    if (payload.upiTxnRef) record.upi_txn_ref = payload.upiTxnRef;
+    if (payload.upiResponseCode) record.upi_response_code = payload.upiResponseCode;
+    if (payload.statusNote) record.status_note = payload.statusNote.slice(0, 280);
+    if (nextStatus === "Completed") record.completed_at = nowIso;
+    if (nextStatus === "Cancelled") record.cancelled_at = nowIso;
+    record.updated_at = nowIso;
+    if (actor) {
+      this.recordAuditLog(actor.id, actor.email, `PAYMENT_REQUEST_${nextStatus.toUpperCase()}`, "payment_request", record.id, `${record.reference} -> ${nextStatus}`);
+    }
+    this.saveToFile();
+    firestoreRest.setDoc("payment_requests", record.id, record).catch(() => {
+    });
+    return record;
+  }
+  // ================= ADMIN BROADCAST NOTIFICATIONS & AUDIT / SUPPORT / CRASH OPS =================
+  recordAuditLog(actorId, actorEmail, action, targetType, targetId, summary) {
+    if (!this.data.audit_logs) this.data.audit_logs = [];
+    const entry = {
+      id: `audit_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      actor_id: actorId,
+      actor_email: actorEmail,
+      action,
+      target_type: targetType,
+      target_id: targetId,
+      summary: summary || action,
+      created_at: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    this.data.audit_logs.unshift(entry);
+    if (this.data.audit_logs.length > 500) {
+      this.data.audit_logs = this.data.audit_logs.slice(0, 500);
+    }
+    firestoreRest.setDoc("admin_audit_logs", entry.id, entry).catch(() => {
+    });
+    return entry;
+  }
+  getAuditLogs() {
+    return (this.data.audit_logs || []).slice(0, 200);
+  }
+  createCrashReport(payload, userId) {
+    if (!this.data.crash_reports) this.data.crash_reports = [];
+    const entry = {
+      id: `crash_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      user_id: userId,
+      app_version: payload.app_version || "6.5.0",
+      platform: payload.platform === "android" ? "android" : "web",
+      device_info: payload.device_info,
+      route: payload.route,
+      message: (payload.message || "Unknown error").slice(0, 500),
+      stack: payload.stack ? payload.stack.slice(0, 2e3) : void 0,
+      status: "open",
+      created_at: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    this.data.crash_reports.unshift(entry);
+    if (this.data.crash_reports.length > 200) {
+      this.data.crash_reports = this.data.crash_reports.slice(0, 200);
+    }
+    this.saveToFile();
+    firestoreRest.setDoc("crash_reports", entry.id, entry).catch(() => {
+    });
+    return entry;
+  }
+  getCrashReports() {
+    return (this.data.crash_reports || []).slice(0, 100);
+  }
+  updateCrashReportStatus(id, status, actor) {
+    const item = (this.data.crash_reports || []).find((c) => c.id === id);
+    if (!item) throw new Error("Crash report not found");
+    item.status = status;
+    this.recordAuditLog(actor.id, actor.email, "CRASH_REPORT_UPDATED", "system", id, `Crash ${id} -> ${status}`);
+    this.saveToFile();
+    firestoreRest.setDoc("crash_reports", item.id, item).catch(() => {
+    });
+    return item;
+  }
+  createSupportTicket(user, payload) {
+    if (!this.data.support_tickets) this.data.support_tickets = [];
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const ticket = {
+      id: `tkt_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      user_id: user.id,
+      user_email: user.email,
+      subject: payload.subject.trim().slice(0, 140),
+      category: payload.category || "other",
+      message: payload.message.trim().slice(0, 1500),
+      status: "open",
+      created_at: nowIso,
+      updated_at: nowIso
+    };
+    this.data.support_tickets.unshift(ticket);
+    this.saveToFile();
+    firestoreRest.setDoc("support_tickets", ticket.id, ticket).catch(() => {
+    });
+    return ticket;
+  }
+  getSupportTickets(user) {
+    const all = this.data.support_tickets || [];
+    if (user.role === "admin") return all;
+    return all.filter((t) => t.user_id === user.id);
+  }
+  updateSupportTicket(id, actor, updates) {
+    const ticket = (this.data.support_tickets || []).find((t) => t.id === id);
+    if (!ticket) throw new Error("Support ticket not found");
+    if (updates.status) ticket.status = updates.status;
+    if (updates.admin_note !== void 0) ticket.admin_note = updates.admin_note.trim().slice(0, 500);
+    ticket.updated_at = (/* @__PURE__ */ new Date()).toISOString();
+    this.recordAuditLog(actor.id, actor.email, "SUPPORT_TICKET_UPDATED", "ticket", id, `Ticket ${id} -> ${ticket.status}`);
+    this.saveToFile();
+    firestoreRest.setDoc("support_tickets", ticket.id, ticket).catch(() => {
+    });
+    return ticket;
+  }
+  getAdminOverview() {
+    this.expireStalePaymentRequests();
+    const users = this.data.users || [];
+    const prs = this.data.payment_requests || [];
+    return {
+      totalUsers: users.length,
+      pendingUsers: users.filter((u) => u.approval_status === "pending").length,
+      approvedUsers: users.filter((u) => u.approval_status !== "pending" && u.approval_status !== "rejected").length,
+      totalPeople: (this.data.people || []).length,
+      totalTransactions: (this.data.transactions || []).length,
+      totalPaymentRequests: prs.length,
+      pendingPaymentRequests: prs.filter((r) => r.status === "Pending" || r.status === "Processing").length,
+      completedPaymentRequests: prs.filter((r) => r.status === "Completed").length,
+      totalNotifications: (this.data.notifications || []).length,
+      openTickets: (this.data.support_tickets || []).filter((t) => t.status !== "resolved").length,
+      openCrashReports: (this.data.crash_reports || []).filter((c) => c.status !== "resolved").length,
+      releaseVersion: "6.5.0",
+      releaseVersionCode: 60500
+    };
+  }
   createAdminNotification(payload) {
     if (!this.data.notifications) {
       this.data.notifications = [];
     }
     const cleanTarget = payload.targetUserId && payload.targetUserId.trim() ? payload.targetUserId.trim() : "all";
+    const targetedCount = cleanTarget === "all" ? this.data.users.length : 1;
     const notif = {
       id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       title: payload.title.trim().slice(0, 140),
       body: payload.body.trim().slice(0, 600),
+      category: payload.category || (payload.includeApkUpdate ? "app_update" : "alert"),
       targetUserId: cleanTarget,
       soundType: payload.soundType || "notification",
       priority: payload.priority === "high" ? "high" : "normal",
       includeApkUpdate: Boolean(payload.includeApkUpdate),
       apkDownloadUrl: payload.includeApkUpdate ? payload.apkDownloadUrl || "/api/download-apk" : void 0,
+      imageUrl: payload.imageUrl?.trim() || void 0,
+      destinationScreen: payload.destinationScreen?.trim() || void 0,
+      scheduledAt: payload.scheduledAt || void 0,
+      expiresAt: payload.expiresAt || void 0,
+      isDraft: Boolean(payload.isDraft),
+      lockScreenSensitive: Boolean(payload.lockScreenSensitive),
+      deliveryStats: { targetedCount, readCount: 0 },
       senderName: payload.senderName || "FinancialFree Admin",
       senderId: payload.senderId,
       readBy: [],
@@ -2661,12 +2950,15 @@ var DatabaseService = class {
     if (this.data.notifications.length > 250) {
       this.data.notifications = this.data.notifications.slice(0, 250);
     }
+    if (payload.senderId) {
+      this.recordAuditLog(payload.senderId, payload.senderName || "admin", "NOTIFICATION_PUBLISHED", "notification", notif.id, notif.title);
+    }
     this.saveToFile();
     firestoreRest.setDoc("app_notifications", notif.id, notif).catch(() => {
     });
     return notif;
   }
-  async getNotificationsForUser(userId) {
+  async getNotificationsForUser(userId, isAdmin = false) {
     if (!this.data.notifications) {
       this.data.notifications = [];
     }
@@ -2682,10 +2974,25 @@ var DatabaseService = class {
       }
     } catch {
     }
-    return this.data.notifications.filter((n) => !n.targetUserId || n.targetUserId === "all" || n.targetUserId === userId).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).map((n) => ({
-      ...n,
-      is_read: Array.isArray(n.readBy) ? n.readBy.includes(userId) : false
-    }));
+    const nowMs = Date.now();
+    return this.data.notifications.filter((n) => {
+      if (!isAdmin) {
+        if (n.isDraft) return false;
+        if (n.scheduledAt && Date.parse(n.scheduledAt) > nowMs) return false;
+        if (n.expiresAt && Date.parse(n.expiresAt) < nowMs) return false;
+      }
+      return isAdmin || !n.targetUserId || n.targetUserId === "all" || n.targetUserId === userId;
+    }).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).map((n) => {
+      const readBy = Array.isArray(n.readBy) ? n.readBy : [];
+      return {
+        ...n,
+        deliveryStats: {
+          targetedCount: n.targetUserId === "all" ? this.data.users.length : 1,
+          readCount: readBy.length
+        },
+        is_read: readBy.includes(userId)
+      };
+    });
   }
   markNotificationRead(notificationId, userId) {
     if (!this.data.notifications) return false;
@@ -2694,6 +3001,9 @@ var DatabaseService = class {
     if (!Array.isArray(item.readBy)) item.readBy = [];
     if (!item.readBy.includes(userId)) {
       item.readBy.push(userId);
+      if (item.deliveryStats) {
+        item.deliveryStats.readCount = item.readBy.length;
+      }
       this.saveToFile();
       firestoreRest.setDoc("app_notifications", item.id, item).catch(() => {
       });
@@ -3580,9 +3890,25 @@ Suggest the optimal category, refined purpose, and 3 alternatives. Output pure J
 // server/app.ts
 var app = express();
 var apiRouter = express.Router();
+var RELEASE_VERSION = "6.5.0";
+var RELEASE_VERSION_CODE = 60500;
+app.get("/.well-known/assetlinks.json", (req, res) => {
+  const candidates = [
+    path3.resolve(process.cwd(), "public", ".well-known", "assetlinks.json"),
+    path3.resolve(process.cwd(), "dist", ".well-known", "assetlinks.json")
+  ];
+  for (const p of candidates) {
+    if (fs3.existsSync(p)) {
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Cache-Control", "public, max-age=300");
+      return res.sendFile(p);
+    }
+  }
+  return res.status(404).json({ error: "Digital asset links manifest not configured." });
+});
 app.use((req, res, next) => {
   res.header("Access-Control-Allow-Origin", "*");
-  res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+  res.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
   res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
   if (req.method === "OPTIONS") {
     return res.sendStatus(200);
@@ -3591,6 +3917,12 @@ app.use((req, res, next) => {
 });
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+function extractOptionalUser(req) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
+  const token = authHeader.split(" ")[1];
+  return db.verifyToken(token);
+}
 function requireAuth(req, res, next) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -3616,12 +3948,12 @@ function requireAdmin(req, res, next) {
 }
 apiRouter.get("/", (req, res, next) => {
   if (req.baseUrl === "/api" || req.originalUrl === "/api" || req.headers.accept?.includes("application/json")) {
-    return res.json({ status: "ok", timestamp: (/* @__PURE__ */ new Date()).toISOString(), app: "FinancialFree", message: "FinancialFree API is active and running" });
+    return res.json({ status: "ok", version: RELEASE_VERSION, versionCode: RELEASE_VERSION_CODE, timestamp: (/* @__PURE__ */ new Date()).toISOString(), app: "FinancialFree", message: "FinancialFree API is active and running" });
   }
   next();
 });
 apiRouter.get("/health", (req, res) => {
-  res.json({ status: "ok", timestamp: (/* @__PURE__ */ new Date()).toISOString(), app: "FinancialFree" });
+  res.json({ status: "ok", version: RELEASE_VERSION, versionCode: RELEASE_VERSION_CODE, timestamp: (/* @__PURE__ */ new Date()).toISOString(), app: "FinancialFree" });
 });
 apiRouter.get("/download-android-project", (req, res) => {
   const zipPath = path3.resolve(process.cwd(), "public", "downloads", "financialfree-android-project.zip");
@@ -3634,14 +3966,41 @@ apiRouter.get("/download-android-project", (req, res) => {
   }
 });
 function resolveDistArtifact(extension) {
-  const distDir = path3.resolve(process.cwd(), "apk", "dist");
-  if (!fs3.existsSync(distDir)) return null;
-  const preferred = extension === ".apk" ? path3.join(distDir, "financial-free-v6.4.4-release.apk") : path3.join(distDir, "financial-free-v6.4.4-release.aab");
-  if (fs3.existsSync(preferred)) return preferred;
-  const files = fs3.readdirSync(distDir).filter((f) => f.endsWith(extension));
-  if (files.length === 0) return null;
-  const releaseMatch = files.find((f) => f.includes("release")) || files[0];
-  return path3.join(distDir, releaseMatch);
+  const searchDirs = [
+    path3.resolve(process.cwd(), "apk", "dist"),
+    path3.resolve(process.cwd(), "apk")
+  ];
+  const preferredNames = extension === ".apk" ? [`FinancialFree-v${RELEASE_VERSION}-release.apk`, `FinancialFree-v${RELEASE_VERSION}-debug.apk`] : [`FinancialFree-v${RELEASE_VERSION}-release.aab`];
+  for (const dir of searchDirs) {
+    if (!fs3.existsSync(dir)) continue;
+    for (const name of preferredNames) {
+      const candidate = path3.join(dir, name);
+      if (fs3.existsSync(candidate)) return candidate;
+    }
+    const files = fs3.readdirSync(dir).filter((f) => f.endsWith(extension));
+    if (files.length > 0) {
+      const releaseMatch = files.find((f) => f.includes("release")) || files[0];
+      return path3.join(dir, releaseMatch);
+    }
+  }
+  return null;
+}
+function getArtifactMetrics(filePath) {
+  if (!filePath || !fs3.existsSync(filePath)) {
+    return { exists: false, sizeBytes: 0, sizeMB: 0, sizeFormatted: "Pending build" };
+  }
+  const stat = fs3.statSync(filePath);
+  const hash = crypto2.createHash("sha256").update(fs3.readFileSync(filePath)).digest("hex");
+  const sizeMB = Number((stat.size / (1024 * 1024)).toFixed(2));
+  const sizeFormatted = stat.size >= 1024 * 1024 ? `${sizeMB.toFixed(2)} MB` : `${(stat.size / 1024).toFixed(1)} KB`;
+  return {
+    exists: true,
+    filename: path3.basename(filePath),
+    sizeBytes: stat.size,
+    sizeMB,
+    sizeFormatted,
+    sha256: hash
+  };
 }
 apiRouter.get("/download-apk", (req, res) => {
   const apkPath = resolveDistArtifact(".apk");
@@ -3763,21 +4122,30 @@ apiRouter.get("/auth/approval-status", (req, res) => {
     res.status(500).json({ error: error.message || "Failed to check approval status" });
   }
 });
-apiRouter.post("/auth/fast-track-approval", (req, res) => {
+apiRouter.get("/auth/admin-setup-status", (req, res) => {
+  try {
+    res.json(db.getAdminSetupStatus());
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to read admin setup status" });
+  }
+});
+apiRouter.post("/auth/fast-track-approval", requireAdmin, (req, res) => {
   try {
     const { email } = req.body;
     if (!email) {
       return res.status(400).json({ error: "Email address is required" });
     }
+    const adminUser = req.user;
     const result = db.fastTrackApprove(email);
+    db.recordAuditLog(adminUser.id, adminUser.email, "FAST_TRACK_APPROVAL", "user", result.user.id, `Approved ${email}`);
     res.json({
       success: true,
       token: result.token,
       user: result.user,
-      message: "Account fast-track approved successfully! Logging in now."
+      message: "Account approved by administrator."
     });
   } catch (error) {
-    res.status(500).json({ error: error.message || "Failed to fast-track approval" });
+    res.status(400).json({ error: error.message || "Failed to approve user" });
   }
 });
 apiRouter.post("/auth/register", async (req, res) => {
@@ -4070,7 +4438,8 @@ apiRouter.post("/auth/firebase-login", async (req, res) => {
     const authResult = db.loginWithFirebase({
       uid: fbUser.localId,
       email: fbUser.email || null,
-      displayName: fbUser.displayName || displayName || null
+      displayName: fbUser.displayName || displayName || null,
+      emailVerified: Boolean(fbUser.emailVerified)
     });
     res.json(authResult);
   } catch (error) {
@@ -4079,6 +4448,15 @@ apiRouter.post("/auth/firebase-login", async (req, res) => {
 });
 apiRouter.get("/auth/me", requireAuth, (req, res) => {
   res.json({ user: req.user });
+});
+apiRouter.delete("/auth/account", requireAuth, (req, res) => {
+  try {
+    const userId = req.user.id;
+    const result = db.deleteOwnAccount(userId);
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: error.message || "Failed to delete account" });
+  }
 });
 apiRouter.post("/auth/logout", requireAuth, (req, res) => {
   const token = req.token;
@@ -4309,7 +4687,7 @@ apiRouter.post("/reports/send-weekly-email", requireAuth, async (req, res) => {
 <body>
   <div class="card">
     <div class="header">
-      <span class="badge">Weekly Audit \u2022 v6.4.5</span>
+      <span class="badge">Weekly Audit \u2022 v6.5.0</span>
       <h1 class="title">Weekly Spending & Income Report</h1>
       <p class="subtitle">Period: ${summary.startDate} to ${summary.endDate} (Week ${summary.weekNumber}) \u2022 Account: ${user?.name || user?.email || "Authenticated User"}</p>
     </div>
@@ -4367,7 +4745,7 @@ apiRouter.post("/reports/send-weekly-email", requireAuth, async (req, res) => {
       </div>
     </div>
     <div class="footer">
-      Generated automatically by FinancialFree Pro v6.4.5 \u2022 End-to-End Encrypted Financial Records
+      Generated automatically by FinancialFree v6.5.0 \u2022 Encrypted Financial Records
     </div>
   </div>
 </body>
@@ -4553,14 +4931,8 @@ apiRouter.post("/shopping/verify-bill", async (req, res) => {
 });
 apiRouter.post("/share/create", (req, res) => {
   try {
-    const authHeader = req.headers.authorization;
-    let userId;
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      const token = authHeader.substring(7);
-      const verified = db.verifyToken(token);
-      if (verified) userId = verified.id;
-    }
-    const result = db.createPublicShare({ ...req.body, userId });
+    const optionalUser = extractOptionalUser(req);
+    const result = db.createPublicShare({ ...req.body, userId: optionalUser?.id });
     res.status(201).json(result);
   } catch (error) {
     res.status(400).json({ error: error.message || "Failed to create public share link" });
@@ -4573,27 +4945,80 @@ apiRouter.get("/share/:shareId", async (req, res, next) => {
   }
   try {
     const { shareId } = req.params;
-    const queryP = req.query.p;
-    const queryN = req.query.n;
-    let shareData = db.getPublicShare(shareId, { p: queryP, n: queryN });
+    let shareData = db.getPublicShare(shareId);
     if (!shareData) {
       const fbData = await firestoreRest.getDoc("public_shares", shareId);
       if (fbData) {
-        shareData = fbData;
-      }
-    }
-    if (!shareData && queryP) {
-      const fbPerson = await firestoreRest.getDoc("people", queryP);
-      if (fbPerson) {
-        shareData = db.getPublicShare(queryP);
+        const isExpired = Boolean(fbData.expiresAt && Date.now() > Date.parse(String(fbData.expiresAt)));
+        shareData = {
+          ...fbData,
+          isExpired,
+          transactions: isExpired ? [] : fbData.transactions || []
+        };
       }
     }
     if (!shareData) {
-      return res.status(404).json({ error: "Shared statement not found" });
+      return res.status(404).json({ error: "Shared link not found or invalid." });
+    }
+    if (shareData.isExpired) {
+      return res.status(410).json({ expired: true, error: "This shared link has expired.", shareId: shareData.shareId, expiresAt: shareData.expiresAt });
     }
     res.json(shareData);
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to retrieve shared statement" });
+  }
+});
+apiRouter.get("/payment-requests", requireAuth, (req, res) => {
+  try {
+    const user = req.user;
+    const requests = db.getPaymentRequests(user.id, user.role);
+    res.json({ paymentRequests: requests });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to load payment requests" });
+  }
+});
+apiRouter.post("/payment-requests", requireAuth, (req, res) => {
+  try {
+    const user = req.user;
+    const created = db.createPaymentRequest(user, req.body || {});
+    res.status(201).json({ success: true, paymentRequest: created, shareUrl: created.share_url });
+  } catch (error) {
+    res.status(400).json({ error: error.message || "Failed to create payment request" });
+  }
+});
+apiRouter.get("/payment-requests/:ref", (req, res) => {
+  try {
+    const requester = extractOptionalUser(req);
+    const pr = db.getPaymentRequestByRef(req.params.ref, requester);
+    if (!pr) {
+      return res.status(404).json({ error: "Payment request not found or invalid reference." });
+    }
+    res.json({ paymentRequest: pr });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to load payment request" });
+  }
+});
+apiRouter.patch("/payment-requests/:ref/status", (req, res) => {
+  try {
+    const actor = extractOptionalUser(req);
+    const updated = db.updatePaymentRequestStatus(req.params.ref, actor, req.body || {});
+    res.json({ success: true, paymentRequest: updated });
+  } catch (error) {
+    const msg = error.message || "Failed to update payment request";
+    res.status(msg.includes("Forbidden") ? 403 : 400).json({ error: msg });
+  }
+});
+apiRouter.post("/payment-requests/:ref/cancel", requireAuth, (req, res) => {
+  try {
+    const actor = req.user;
+    const updated = db.updatePaymentRequestStatus(req.params.ref, actor, {
+      status: "Cancelled",
+      statusNote: req.body?.reason || "Cancelled by request owner"
+    });
+    res.json({ success: true, paymentRequest: updated });
+  } catch (error) {
+    const msg = error.message || "Failed to cancel payment request";
+    res.status(msg.includes("Forbidden") ? 403 : 400).json({ error: msg });
   }
 });
 apiRouter.get("/backup/export", requireAuth, (req, res) => {
@@ -4756,6 +5181,7 @@ function getAppUpdatePayload() {
   const distDir = path3.resolve(process.cwd(), "dist");
   const distAssetsDir = path3.resolve(distDir, "assets");
   let analyzedFiles = [];
+  let bundleTotalBytes = 0;
   if (fs3.existsSync(distAssetsDir)) {
     try {
       const assetEntries = fs3.readdirSync(distAssetsDir);
@@ -4763,6 +5189,7 @@ function getAppUpdatePayload() {
         if (file.endsWith(".map")) continue;
         const filePath = path3.join(distAssetsDir, file);
         const stat = fs3.statSync(filePath);
+        bundleTotalBytes += stat.size;
         let category = "core";
         let description = "App module";
         if (file.startsWith("vendor-pdf")) {
@@ -4773,13 +5200,10 @@ function getAppUpdatePayload() {
           description = "Financial Charts & Analytics Engine";
         } else if (file.startsWith("vendor-motion")) {
           category = "vendor";
-          description = "Liquid Glass 120 FPS Motion Engine";
+          description = "Liquid Glass 60/120 FPS Motion Engine";
         } else if (file.startsWith("vendor-icons")) {
           category = "vendor";
           description = "Iconography & Visual Assets";
-        } else if (file.includes("html2canvas")) {
-          category = "vendor";
-          description = "Receipt Image & Statement Capture";
         } else if (file.endsWith(".css")) {
           category = "styles";
           description = "Tailwind CSS & Liquid Glass Design System";
@@ -4808,6 +5232,7 @@ function getAppUpdatePayload() {
       const fullPath = path3.join(distDir, pf);
       if (fs3.existsSync(fullPath)) {
         const stat = fs3.statSync(fullPath);
+        bundleTotalBytes += stat.size;
         analyzedFiles.push({
           name: pf,
           path: `/${pf}`,
@@ -4820,66 +5245,56 @@ function getAppUpdatePayload() {
       }
     }
   }
-  if (analyzedFiles.length === 0) {
-    analyzedFiles = [
-      { name: "index-app.js", path: "/assets/index.js", category: "core", sizeBytes: 145e4, sizeFormatted: "1.38 MB", description: "Application Core Logic & Database Routing", status: "analyzed" },
-      { name: "vendor-pdf.js", path: "/assets/vendor-pdf.js", category: "vendor", sizeBytes: 423e3, sizeFormatted: "413.0 KB", description: "PDF Statement & Invoice Exporter", status: "analyzed" },
-      { name: "vendor-charts.js", path: "/assets/vendor-charts.js", category: "vendor", sizeBytes: 404e3, sizeFormatted: "395.0 KB", description: "Financial Charts & Analytics Engine", status: "analyzed" },
-      { name: "html2canvas.esm.js", path: "/assets/html2canvas.js", category: "vendor", sizeBytes: 202e3, sizeFormatted: "198.0 KB", description: "Receipt Image & Statement Capture", status: "analyzed" },
-      { name: "index.css", path: "/assets/index.css", category: "styles", sizeBytes: 145e3, sizeFormatted: "142.0 KB", description: "Tailwind CSS & Liquid Glass Design System", status: "analyzed" },
-      { name: "vendor-motion.js", path: "/assets/vendor-motion.js", category: "vendor", sizeBytes: 97e3, sizeFormatted: "95.0 KB", description: "Liquid Glass 120 FPS Motion Engine", status: "analyzed" },
-      { name: "vendor-icons.js", path: "/assets/vendor-icons.js", category: "vendor", sizeBytes: 55e3, sizeFormatted: "54.0 KB", description: "Iconography & Visual Assets", status: "analyzed" },
-      { name: "sw.js", path: "/sw.js", category: "pwa", sizeBytes: 18e3, sizeFormatted: "17.6 KB", description: "PWA Service Worker & Cache Manager", status: "analyzed" },
-      { name: "pwa-assets.png", path: "/pwa-512x512.png", category: "assets", sizeBytes: 98e3, sizeFormatted: "95.7 KB", description: "High-Resolution Mobile Graphics", status: "analyzed" }
-    ];
-  }
-  const totalBytes = 6144e6;
-  const totalSizeMB = 6144;
+  const apkMetrics = getArtifactMetrics(resolveDistArtifact(".apk"));
+  const aabMetrics = getArtifactMetrics(resolveDistArtifact(".aab"));
+  const totalBytes = apkMetrics.exists ? apkMetrics.sizeBytes : bundleTotalBytes;
+  const totalSizeMB = totalBytes > 0 ? Number((totalBytes / (1024 * 1024)).toFixed(2)) : 0;
+  const totalSizeFormatted = apkMetrics.exists ? apkMetrics.sizeFormatted : totalBytes > 0 ? totalBytes >= 1024 * 1024 ? `${totalSizeMB.toFixed(2)} MB` : `${(totalBytes / 1024).toFixed(1)} KB` : "Web Bundle Ready";
   return {
-    currentVersion: "v.6.4.3",
-    latestVersion: "v.6.4.4",
-    releaseDate: "2026-12-01",
-    releaseTitle: "Financial Free Enterprise v.6.4.4 (6.0 GB) \u2014 Online + Bundled Cache & Memory Engine, Clean Splash Branding & Signed APK/AAB",
+    currentVersion: "6.4.4",
+    latestVersion: RELEASE_VERSION,
+    versionCode: RELEASE_VERSION_CODE,
+    releaseDate: "2026-12-03",
+    releaseTitle: `FinancialFree ${RELEASE_VERSION} \u2014 Verified App Links, Tracked Payment Requests, Native UPI Chooser & Hardened Security`,
     isAvailable: true,
     totalBytes,
     totalSizeMB,
-    totalSizeFormatted: "6.0 GB",
+    totalSizeFormatted,
+    apkSha256: apkMetrics.sha256,
+    apkDownloadUrl: "/api/download-apk",
+    aabSizeBytes: aabMetrics.sizeBytes,
+    aabSizeFormatted: aabMetrics.sizeFormatted,
+    aabDownloadUrl: "/api/download-aab",
     fileCount: analyzedFiles.length,
     files: analyzedFiles,
     advantages: [
       {
-        title: "Online Network + Bundled Disk/Memory Cache",
-        desc: "Hybrid WebViewAssetLoader offline bundle paired with native Android LruCache, Cache Storage manager, and live network ping."
+        title: "Verified Multi-Domain Android App Links",
+        desc: "Native Digital Asset Links across Vercel, Cloud Run, and custom domains with post-login deep-link restoration."
       },
       {
-        title: "Clean Logo + Animated Financial Free Launch",
-        desc: "Updated splash animation displaying the Financial Free emblem and kinetic wordmark cleanly."
+        title: "Tracked Payment Requests & Safe UPI Handoff",
+        desc: "Pre-handoff recipient & UPI ID confirmation, native chooser, lifecycle statuses, and explicit Unverified/Cancelled tracking."
       },
       {
-        title: "Native Permissions & Notification Bridge",
-        desc: "Direct Android Camera, Microphone, Notification, Clipboard, and Media Storage checks with 1-tap App Settings recovery."
+        title: "Android SplashScreen API + Local-First Startup",
+        desc: "Zero-flicker native splash transition, instant cached dashboard hydration, and background Firebase synchronization."
       },
       {
-        title: "6.0 GB Ultra Turbo Engine",
-        desc: "Expanded 6.0 GB high-throughput persistent data buffer with zero latency memory architecture and instant atomic writes."
-      },
-      {
-        title: "Financial Free v6.4.4 APK & AAB Packages",
-        desc: "Updated Financial Free v6.4.4 (Build 60404) release APK & AAB binaries with offline assets and APK update notifications."
+        title: "Dual Play In-App Updates + Signed APK Fallback",
+        desc: "One-time-per-release acknowledgment badge (`financialfree-6.5.0`) with SHA-256 verified binary download."
       }
     ],
     releaseNotes: [
-      "Official v.6.4.4 Release: Renamed APK & AAB builds to Financial Free with bundled offline web cache & WebViewAssetLoader.",
-      "Splash Upgrade: Removed Secure F shield crest; displays clean Financial Free logo and wordmark animation.",
-      "Online + Cache + Memory Engine: Live network latency monitor, Web & Android cache management, and LruCache memory stats.",
-      "4GB/6GB RAM Optimization: GPU-composited card entrance physics with automatic low-RAM shader throttling."
+      "Official v6.5.0 Release (Build 60500): Repaired share links, Android App Links, tracked payment requests, and native UPI chooser.",
+      "Security Hardening: Removed hardcoded fallback passwords, locked down Firestore rules, and enforced RBAC/admin audit logging.",
+      "Liquid-Glass UI Refinement: Light-green active indicators, adaptive status/navigation bars, edge-to-edge layout, and low-RAM effect throttling."
     ]
   };
 }
 apiRouter.get("/app-update/info", (req, res) => {
   try {
-    const payload = getAppUpdatePayload();
-    res.json(payload);
+    res.json(getAppUpdatePayload());
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to inspect app update status" });
   }
@@ -4887,10 +5302,7 @@ apiRouter.get("/app-update/info", (req, res) => {
 apiRouter.get("/app-update/analyze", (req, res) => {
   try {
     const payload = getAppUpdatePayload();
-    res.json({
-      analyzedAt: (/* @__PURE__ */ new Date()).toISOString(),
-      ...payload
-    });
+    res.json({ analyzedAt: (/* @__PURE__ */ new Date()).toISOString(), ...payload });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to analyze app update files" });
   }
@@ -4899,7 +5311,9 @@ apiRouter.post("/app-update/acknowledge", (req, res) => {
   try {
     res.json({
       success: true,
-      message: "App version v.6.4.4 acknowledged as installed.",
+      version: RELEASE_VERSION,
+      versionCode: RELEASE_VERSION_CODE,
+      message: `App version ${RELEASE_VERSION} acknowledged as installed.`,
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
   } catch (error) {
@@ -4910,45 +5324,40 @@ apiRouter.get("/app-update/offline-bundle", (req, res) => {
   try {
     const info = getAppUpdatePayload();
     res.json({
-      version: info.latestVersion || "v.6.4.4",
-      buildCode: 60404,
+      version: RELEASE_VERSION,
+      buildCode: RELEASE_VERSION_CODE,
       cachedAt: (/* @__PURE__ */ new Date()).toISOString(),
       offlineReady: true,
       totalSizeMB: info.totalSizeMB,
       totalSizeFormatted: info.totalSizeFormatted,
+      apkSha256: info.apkSha256,
       apkDownloadUrl: "/api/download-apk",
       aabDownloadUrl: "/api/download-aab",
       projectZipUrl: "/api/download-android-project",
       unlockedFeatures: [
         {
-          id: "os-liquid-glass-nav",
-          title: "OS-Style Real Liquid-Glass Navigation",
-          description: "120 FPS specular frosted navigation bars, floating capsule switcher, and thumb-zone Android dock.",
-          badge: "v.6.4.4 UI"
+          id: "verified-app-links",
+          title: "Verified Android App Links & Expiring Shares",
+          description: "Opens FinancialFree directly into shared ledgers, payment requests, invitations, and notifications.",
+          badge: "v6.5.0 Links"
         },
         {
-          id: "funny-audio-fx",
-          title: "Custom Funny Payment FX (Faaah & Duck Toy)",
-          description: "Faaah sound when lending money out and Duck Toy sound when recovering money back.",
-          badge: "Audio FX"
+          id: "payment-requests-upi",
+          title: "Payment Requests & Native UPI Confirmation",
+          description: "Unique FFPR references, configurable VPA, pre-handoff review, and honest status tracking.",
+          badge: "Payments"
         },
         {
-          id: "skeleton-loading",
-          title: "Liquid Shimmer Skeleton Loaders",
-          description: "Fluid shimmer placeholders during app updates, balance changes, and Gemini Vision scans.",
-          badge: "Smooth UX"
+          id: "liquid-glass-green",
+          title: "Liquid-Glass UI with Emerald Active Indicators",
+          description: "Edge-to-edge layout, Android ripple feedback, adaptive system bars, and low-RAM glass throttling.",
+          badge: "v6.5.0 UI"
         },
         {
-          id: "admin-push-hub",
-          title: "Admin Notification Broadcast Hub",
-          description: "Send real in-app and OS alerts with custom chimes or Android APK update links directly to users.",
-          badge: "Admin Live"
-        },
-        {
-          id: "ai-mrp-batch-pro",
-          title: "AI Back-Label & MRP Pro Auto-Scanner",
-          description: "1-Tap Product Packaging & MRP extraction synced automatically to Cloud Firestore & Phone Vault.",
-          badge: "Gemini Vision"
+          id: "admin-ops-center",
+          title: "Admin Operations, Audit & Categorized Push",
+          description: "Metrics overview, audit trail, crash/support triage, and scheduled deep-linked notifications.",
+          badge: "Admin Ops"
         }
       ],
       releaseNotes: info.releaseNotes,
@@ -4968,10 +5377,96 @@ apiRouter.get("/app-update/offline-bundle", (req, res) => {
     res.status(500).json({ error: error.message || "Failed to build offline update bundle" });
   }
 });
+apiRouter.get("/admin/overview", requireAdmin, (req, res) => {
+  try {
+    res.json(db.getAdminOverview());
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to load admin overview" });
+  }
+});
+apiRouter.get("/admin/audit-logs", requireAdmin, (req, res) => {
+  try {
+    res.json({ logs: db.getAuditLogs() });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to load audit logs" });
+  }
+});
+apiRouter.post("/crash-reports", (req, res) => {
+  try {
+    const optionalUser = extractOptionalUser(req);
+    const report = db.createCrashReport(req.body || {}, optionalUser?.id);
+    res.status(201).json({ success: true, report });
+  } catch (error) {
+    res.status(400).json({ error: error.message || "Failed to record crash report" });
+  }
+});
+apiRouter.get("/admin/crash-reports", requireAdmin, (req, res) => {
+  try {
+    res.json({ reports: db.getCrashReports() });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to fetch crash reports" });
+  }
+});
+apiRouter.patch("/admin/crash-reports/:id", requireAdmin, (req, res) => {
+  try {
+    const actor = req.user;
+    const status = req.body?.status;
+    if (!["open", "investigating", "resolved"].includes(status)) {
+      return res.status(400).json({ error: "Invalid crash status" });
+    }
+    const updated = db.updateCrashReportStatus(req.params.id, status, actor);
+    res.json({ success: true, report: updated });
+  } catch (error) {
+    res.status(400).json({ error: error.message || "Failed to update crash report" });
+  }
+});
+apiRouter.get("/support/tickets", requireAuth, (req, res) => {
+  try {
+    const user = req.user;
+    res.json({ tickets: db.getSupportTickets(user) });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to load support tickets" });
+  }
+});
+apiRouter.post("/support/tickets", requireAuth, (req, res) => {
+  try {
+    const user = req.user;
+    if (!req.body?.subject || !req.body?.message) {
+      return res.status(400).json({ error: "Subject and description are required." });
+    }
+    const ticket = db.createSupportTicket(user, req.body);
+    res.status(201).json({ success: true, ticket });
+  } catch (error) {
+    res.status(400).json({ error: error.message || "Failed to create support ticket" });
+  }
+});
+apiRouter.patch("/admin/tickets/:id", requireAdmin, (req, res) => {
+  try {
+    const actor = req.user;
+    const updated = db.updateSupportTicket(req.params.id, actor, req.body || {});
+    res.json({ success: true, ticket: updated });
+  } catch (error) {
+    res.status(400).json({ error: error.message || "Failed to update support ticket" });
+  }
+});
 apiRouter.post("/admin/notifications", requireAdmin, (req, res) => {
   try {
     const adminUser = req.user;
-    const { title, body, targetUserId, soundType, priority, includeApkUpdate } = req.body || {};
+    const {
+      title,
+      body,
+      category,
+      targetUserId,
+      soundType,
+      priority,
+      includeApkUpdate,
+      imageUrl,
+      destinationScreen,
+      scheduledAt,
+      expiresAt,
+      isDraft,
+      lockScreenSensitive
+    } = req.body || {};
     if (!title || typeof title !== "string" || title.trim().length < 2) {
       return res.status(400).json({ error: "Notification title is required (minimum 2 characters)." });
     }
@@ -4985,11 +5480,18 @@ apiRouter.post("/admin/notifications", requireAdmin, (req, res) => {
     const notification = db.createAdminNotification({
       title,
       body,
+      category,
       targetUserId: safeTarget,
       soundType: safeSound,
       priority: safePriority,
       includeApkUpdate: Boolean(includeApkUpdate),
       apkDownloadUrl: "/api/download-apk",
+      imageUrl,
+      destinationScreen,
+      scheduledAt,
+      expiresAt,
+      isDraft: Boolean(isDraft),
+      lockScreenSensitive: Boolean(lockScreenSensitive),
       senderName: adminUser?.name || adminUser?.email || "FinancialFree Admin",
       senderId: adminUser?.id
     });
@@ -5001,7 +5503,7 @@ apiRouter.post("/admin/notifications", requireAdmin, (req, res) => {
 apiRouter.get("/notifications", requireAuth, async (req, res) => {
   try {
     const user = req.user;
-    const notifications = await db.getNotificationsForUser(user.id);
+    const notifications = await db.getNotificationsForUser(user.id, user.role === "admin");
     res.json({ notifications });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to fetch notifications" });

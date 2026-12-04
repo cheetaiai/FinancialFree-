@@ -203,7 +203,7 @@ export const CacheMemoryNetworkCard: React.FC = () => {
     await refreshTelemetry();
     if (ok) {
       playReturnMoneySound();
-      showToast('Offline Network Cache & Memory Buffer warmed cleanly for v.6.4.4!', 'success');
+      showToast('Offline Network Cache & Memory Buffer warmed cleanly for v6.5.0!', 'success');
     } else {
       showToast('Local cache verified cleanly.', 'info');
     }
@@ -217,7 +217,7 @@ export const CacheMemoryNetworkCard: React.FC = () => {
         const names = await caches.keys();
         await Promise.all(
           names
-            .filter(n => !n.includes('v6.4.4'))
+            .filter(n => !n.includes('v6.5.0'))
             .map(n => caches.delete(n))
         );
       }
@@ -351,7 +351,7 @@ export const CacheMemoryNetworkCard: React.FC = () => {
             <CheckCircle2 size={13} className="text-teal-500" />
           </div>
           <div className="text-sm font-black text-teal-700 dark:text-teal-300 font-mono">
-            {isOfflineBundleCached ? 'v6.4.4 Ready' : 'Standby'}
+            {isOfflineBundleCached ? 'v6.5.0 Ready' : 'Standby'}
           </div>
           <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
             {isBatterySaverActive ? 'Low-RAM Throttled' : '120 FPS Smooth'}

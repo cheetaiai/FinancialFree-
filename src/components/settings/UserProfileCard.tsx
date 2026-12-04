@@ -17,20 +17,44 @@ import {
   Smartphone,
   Check,
   Copy,
-  Link2
+  Link2,
+  QrCode,
+  LifeBuoy,
+  Trash2,
+  Send,
+  Lock
 } from 'lucide-react';
 import { LiquidGlassCard } from '../ui/LiquidGlassCard';
 import { LiquidButton } from '../ui/LiquidButton';
 import { motion, AnimatePresence } from 'motion/react';
+import { api } from '../../lib/api';
+import { SupportTicket } from '../../types';
+import { UPI_VPA_REGEX } from '../payments/UpiPreHandoffModal';
 
 export const UserProfileCard: React.FC = () => {
-  const { user, updateProfile, sendEmailVerification, verifyEmail, verifyEmailByLink } = useAuth();
+  const { user, updateProfile, deleteOwnAccount, sendEmailVerification, verifyEmail, verifyEmailByLink } = useAuth();
   const { showToast } = useToast();
 
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState(user?.name || '');
   const [phone, setPhone] = useState(user?.phone || '');
+  const [upiId, setUpiId] = useState(user?.upi_id || '');
+  const [mfaEnabled, setMfaEnabled] = useState(Boolean(user?.mfa_enabled));
   const [isSaving, setIsSaving] = useState(false);
+
+  // Support ticket state
+  const [isSupportOpen, setIsSupportOpen] = useState(false);
+  const [ticketSubject, setTicketSubject] = useState('');
+  const [ticketCategory, setTicketCategory] = useState<SupportTicket['category']>('payment_upi');
+  const [ticketMessage, setTicketMessage] = useState('');
+  const [isSubmittingTicket, setIsSubmittingTicket] = useState(false);
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [isLoadingTickets, setIsLoadingTickets] = useState(false);
+
+  // Delete account modal state
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
   // Email verification modal state
   const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
@@ -47,16 +71,78 @@ export const UserProfileCard: React.FC = () => {
   const isAdmin = user.role === 'admin';
   const isEmailVerified = !!user.email_verified;
 
+  const loadTickets = async () => {
+    try {
+      setIsLoadingTickets(true);
+      const res = await api.getSupportTickets();
+      setTickets(res.tickets || []);
+    } catch {
+      // ignore offline
+    } finally {
+      setIsLoadingTickets(false);
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanUpi = upiId.trim();
+    if (cleanUpi && !UPI_VPA_REGEX.test(cleanUpi)) {
+      showToast('Enter a valid UPI ID (e.g. name@okaxis) or leave blank.', 'error');
+      return;
+    }
     try {
       setIsSaving(true);
-      const success = await updateProfile({ name: name.trim(), phone: phone.trim() });
+      const success = await updateProfile({
+        name: name.trim(),
+        phone: phone.trim(),
+        upi_id: cleanUpi,
+        mfa_enabled: mfaEnabled
+      });
       if (success) {
         setIsEditing(false);
       }
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleSubmitTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ticketSubject.trim() || !ticketMessage.trim()) {
+      showToast('Enter both subject and details for your support request.', 'error');
+      return;
+    }
+    try {
+      setIsSubmittingTicket(true);
+      await api.createSupportTicket({
+        subject: ticketSubject.trim(),
+        category: ticketCategory,
+        message: ticketMessage.trim()
+      });
+      setTicketSubject('');
+      setTicketMessage('');
+      showToast('Support ticket submitted to Admin Operations.', 'success');
+      await loadTickets();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not submit support ticket.', 'error');
+    } finally {
+      setIsSubmittingTicket(false);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') {
+      showToast('Type DELETE to confirm permanent account removal.', 'error');
+      return;
+    }
+    try {
+      setIsDeletingAccount(true);
+      const ok = await deleteOwnAccount();
+      if (ok) {
+        setIsDeleteModalOpen(false);
+      }
+    } finally {
+      setIsDeletingAccount(false);
     }
   };
 
@@ -204,6 +290,20 @@ export const UserProfileCard: React.FC = () => {
                     <span>No phone linked</span>
                   </span>
                 )}
+
+                {user.upi_id && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 font-mono text-[11px] font-bold">
+                    <QrCode size={11} />
+                    <span>{user.upi_id}</span>
+                  </span>
+                )}
+
+                {user.mfa_enabled && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 text-[10px] font-bold">
+                    <Lock size={10} />
+                    <span>2-Step Guard</span>
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -218,6 +318,8 @@ export const UserProfileCard: React.FC = () => {
                 onClick={() => {
                   setName(user.name || '');
                   setPhone(user.phone || '');
+                  setUpiId(user.upi_id || '');
+                  setMfaEnabled(Boolean(user.mfa_enabled));
                   setIsEditing(true);
                 }}
                 icon={<Edit2 size={13} />}
@@ -300,6 +402,35 @@ export const UserProfileCard: React.FC = () => {
                 </div>
               </div>
 
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1 ml-1">
+                  Receiving UPI ID (for Payment Requests)
+                </label>
+                <div className="relative">
+                  <QrCode size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-emerald-500" />
+                  <input
+                    type="text"
+                    value={upiId}
+                    onChange={e => setUpiId(e.target.value)}
+                    placeholder="e.g. yourname@okaxis"
+                    className="w-full pl-9 pr-3 py-2 rounded-xl liquid-glass-secondary border border-slate-200/80 dark:border-white/10 text-slate-900 dark:text-white text-xs font-mono glass-input"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-end">
+                <label className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl liquid-glass-secondary border border-slate-200/80 dark:border-white/10 cursor-pointer text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={mfaEnabled}
+                    onChange={e => setMfaEnabled(e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600"
+                  />
+                  <Lock size={14} className="text-indigo-500 shrink-0" />
+                  <span>Enable 2-Step Verification / Vault Guard</span>
+                </label>
+              </div>
+
               <div className="sm:col-span-2 flex justify-end gap-2 pt-1">
                 <LiquidButton
                   type="button"
@@ -341,6 +472,125 @@ export const UserProfileCard: React.FC = () => {
             )}
           </div>
         </div>
+
+        {/* Support Ticket & Account Actions Bar */}
+        <div className="pt-2 border-t border-slate-200/60 dark:border-white/10 flex items-center justify-between gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !isSupportOpen;
+              setIsSupportOpen(next);
+              if (next) void loadTickets();
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 text-blue-700 dark:text-blue-300 border border-blue-500/25 text-xs font-bold cursor-pointer transition-colors"
+          >
+            <LifeBuoy size={14} />
+            <span>{isSupportOpen ? 'Hide Support Center' : 'Support Tickets & Help'}</span>
+          </button>
+
+          {!isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteConfirmText('');
+                setIsDeleteModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/25 text-xs font-bold cursor-pointer transition-colors"
+            >
+              <Trash2 size={14} />
+              <span>Delete Account</span>
+            </button>
+          )}
+        </div>
+
+        <AnimatePresence>
+          {isSupportOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              className="space-y-3 pt-2"
+            >
+              <form
+                onSubmit={handleSubmitTicket}
+                className="p-3.5 rounded-2xl bg-slate-100/70 dark:bg-slate-950/50 border border-slate-200/70 dark:border-white/10 space-y-2.5"
+              >
+                <div className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <LifeBuoy size={14} className="text-blue-500" />
+                  <span>Submit Support Ticket</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={ticketSubject}
+                    onChange={e => setTicketSubject(e.target.value)}
+                    placeholder="Subject (e.g. UPI verification question)"
+                    className="sm:col-span-2 px-3 py-2 rounded-xl text-xs glass-input"
+                  />
+                  <select
+                    value={ticketCategory}
+                    onChange={e => setTicketCategory(e.target.value as SupportTicket['category'])}
+                    className="px-3 py-2 rounded-xl text-xs glass-input"
+                  >
+                    <option value="payment_upi">Payment / UPI</option>
+                    <option value="share_link">Share Link</option>
+                    <option value="account_auth">Account & Auth</option>
+                    <option value="bug">App Bug</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+                <textarea
+                  rows={2}
+                  required
+                  value={ticketMessage}
+                  onChange={e => setTicketMessage(e.target.value)}
+                  placeholder="Describe what happened cleanly (no PINs or passwords)..."
+                  className="w-full px-3 py-2 rounded-xl text-xs glass-input resize-none"
+                />
+                <div className="flex justify-end">
+                  <LiquidButton
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    isLoading={isSubmittingTicket}
+                    icon={<Send size={12} />}
+                  >
+                    Submit Ticket
+                  </LiquidButton>
+                </div>
+              </form>
+
+              {isLoadingTickets ? (
+                <div className="text-xs text-slate-400 px-1">Loading your tickets...</div>
+              ) : tickets.length > 0 ? (
+                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                  {tickets.map(t => (
+                    <div
+                      key={t.id}
+                      className="p-2.5 rounded-xl liquid-glass-secondary border border-slate-200/60 dark:border-white/10 flex items-start justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 dark:text-white truncate">{t.subject}</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">{t.message}</div>
+                        {t.admin_note && (
+                          <div className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">
+                            Admin: {t.admin_note}
+                          </div>
+                        )}
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-blue-500/10 text-blue-600 dark:text-blue-300 border border-blue-500/20 shrink-0">
+                        {t.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-400 px-1">No support tickets submitted yet.</div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </LiquidGlassCard>
 
       {/* Email Verification 6-Digit Code Modal */}
@@ -513,6 +763,72 @@ export const UserProfileCard: React.FC = () => {
                   </LiquidButton>
                 </div>
               </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Account Deletion Confirmation Modal */}
+      <AnimatePresence>
+        {isDeleteModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-md"
+          >
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.94, opacity: 0 }}
+              className="p-6 rounded-3xl liquid-glass-card max-w-md w-full border border-rose-500/30 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-rose-500/15 text-rose-500 flex items-center justify-center shrink-0">
+                  <Trash2 size={20} />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900 dark:text-white">
+                    Delete FinancialFree Account?
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    This permanently deletes your profile, contacts, transactions, reminders, and active session.
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                  Type DELETE to confirm
+                </label>
+                <input
+                  type="text"
+                  value={deleteConfirmText}
+                  onChange={e => setDeleteConfirmText(e.target.value)}
+                  placeholder="DELETE"
+                  className="w-full px-3.5 py-2.5 rounded-xl text-sm font-mono glass-input"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <LiquidButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setIsDeleteModalOpen(false)}
+                >
+                  Cancel
+                </LiquidButton>
+                <LiquidButton
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  isLoading={isDeletingAccount}
+                  onClick={handleConfirmDeleteAccount}
+                >
+                  Permanently Delete
+                </LiquidButton>
+              </div>
             </motion.div>
           </motion.div>
         )}

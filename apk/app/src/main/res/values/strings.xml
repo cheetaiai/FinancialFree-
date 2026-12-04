@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Financial Free</string>
-    <string name="app_tagline">Smart Finance, Offline Cache &amp; Receipt Vault</string>
+    <string name="app_name">FinancialFree</string>
+    <string name="app_tagline">Smart Lending Ledger, Offline Cache &amp; UPI Vault</string>
     <string name="app_url">https://financialfree.vercel.app</string>
     <string name="notification_channel_id">financialfree_alerts</string>
-    <string name="notification_channel_name">Financial Free Payments &amp; Updates</string>
+    <string name="notification_channel_name">FinancialFree Payments &amp; Updates</string>
+    <string name="notification_channel_updates_id">financialfree_updates</string>
+    <string name="notification_channel_updates_name">FinancialFree App Updates</string>
 </resources>

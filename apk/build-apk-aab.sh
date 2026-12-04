@@ -9,7 +9,6 @@ export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
 
 if ! command -v gradle >/dev/null 2>&1 && [ ! -x "./gradlew" ]; then
   echo "Error: Gradle or ./gradlew is required alongside Android SDK (compileSdk 35) and JDK 17."
-  echo "Tip: Open the apk/ directory in Android Studio or run the GitHub Actions workflow (.github/workflows/build-android-apk-aab.yml)."
   exit 1
 fi
 
@@ -18,7 +17,7 @@ if [ -x "./gradlew" ]; then
   GRADLE_CMD="./gradlew"
 fi
 
-echo "Building Financial Free v6.4.4 Debug & Release APK + Play Store AAB..."
+echo "Building FinancialFree v6.5.0 Debug & Release APK + Play Store AAB..."
 GRADLE_FLAGS="--no-daemon --max-workers=1 --project-cache-dir /tmp/apk-gradle-cache"
 $GRADLE_CMD assembleDebug $GRADLE_FLAGS
 $GRADLE_CMD assembleRelease $GRADLE_FLAGS
@@ -26,13 +25,18 @@ $GRADLE_CMD bundleRelease $GRADLE_FLAGS
 
 rm -rf dist .gradle
 mkdir -p dist
-cp -f app/build/outputs/apk/debug/*.apk dist/ 2>/dev/null || true
-cp -f app/build/outputs/apk/release/*.apk dist/ 2>/dev/null || true
+cp -f app/build/outputs/apk/debug/*.apk dist/FinancialFree-v6.5.0-debug.apk 2>/dev/null || true
+cp -f app/build/outputs/apk/release/*.apk dist/FinancialFree-v6.5.0-release.apk 2>/dev/null || true
 for aab in app/build/outputs/bundle/release/*.aab; do
   if [ -f "$aab" ]; then
-    cp -f "$aab" "dist/financial-free-v6.4.4-release.aab"
+    cp -f "$aab" "dist/FinancialFree-v6.5.0-release.aab"
+    cp -f "$aab" "FinancialFree-v6.5.0-release.aab"
   fi
 done
+cp -f dist/FinancialFree-v6.5.0-debug.apk FinancialFree-v6.5.0-debug.apk 2>/dev/null || true
+cp -f dist/FinancialFree-v6.5.0-release.apk FinancialFree-v6.5.0-release.apk 2>/dev/null || true
 
-echo "Build artifacts copied to apk/dist/:"
+(cd dist && sha256sum *.apk *.aab > ../SHA256SUMS.txt)
+
+echo "Build artifacts copied to apk/dist/ and apk/:"
 ls -lh dist/

@@ -240,7 +240,7 @@ export const MobileAppShowcaseModal: React.FC<MobileAppShowcaseModalProps> = ({
                     <div>
                       <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
                         <span>Android App Binaries (APK &amp; AAB)</span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-mono font-bold">v6.4.4</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-mono font-bold">v6.5.0</span>
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
                         Signed release APK for Android phones, AAB bundle for Google Play, plus full Gradle source project.
@@ -251,7 +251,7 @@ export const MobileAppShowcaseModal: React.FC<MobileAppShowcaseModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <button
                       type="button"
-                      onClick={() => triggerDirectDownload('/api/download-apk', 'financial-free-v6.4.4-release.apk')}
+                      onClick={() => triggerDirectDownload('/api/download-apk', 'FinancialFree-v6.5.0-release.apk')}
                       className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95"
                     >
                       <Download size={14} />
@@ -260,7 +260,7 @@ export const MobileAppShowcaseModal: React.FC<MobileAppShowcaseModalProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => triggerDirectDownload('/api/download-aab', 'financial-free-v6.4.4-release.aab')}
+                      onClick={() => triggerDirectDownload('/api/download-aab', 'FinancialFree-v6.5.0-release.aab')}
                       className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95"
                     >
                       <ShieldCheck size={14} />

@@ -54,6 +54,14 @@
     display: none !important;
   }
 
+  .perf-battery-saver .os-liquid-nav,
+  .perf-battery-saver .os-liquid-dock,
+  .perf-battery-saver .liquid-glass-primary,
+  .perf-battery-saver .liquid-glass-floating {
+    backdrop-filter: blur(8px) saturate(120%) !important;
+    -webkit-backdrop-filter: blur(8px) saturate(120%) !important;
+  }
+
   /* Smooth light / dark mode transitions */
   html.theme-transitioning,
   html.theme-transitioning *,
@@ -272,8 +280,41 @@ code, pre, .font-mono {
 }
 
 /* Mobile Safe-Area insets */
+.safe-area-top {
+  padding-top: max(0.5rem, env(safe-area-inset-top, 8px));
+}
+
 .safe-area-bottom {
   padding-bottom: max(1rem, env(safe-area-inset-bottom, 16px));
+}
+
+/* Native Android Ripple-like touch feedback */
+.android-ripple {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.12s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.18s ease;
+}
+
+.android-ripple::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(circle, rgba(34, 197, 94, 0.24) 10%, transparent 70%);
+  opacity: 0;
+  transform: scale(0.5);
+  transition: transform 0.3s ease, opacity 0.3s ease;
+  pointer-events: none;
+}
+
+.android-ripple:active {
+  transform: scale(0.97);
+}
+
+.android-ripple:active::after {
+  opacity: 1;
+  transform: scale(1.15);
+  transition: transform 0s, opacity 0s;
 }
 
 /* Liquid Selection Capsule */
@@ -431,19 +472,19 @@ code, pre, .font-mono {
 }
 
 .os-liquid-pill {
-  background: linear-gradient(145deg, rgba(59, 130, 246, 0.16), rgba(99, 102, 241, 0.12));
-  border: 1px solid rgba(59, 130, 246, 0.35);
+  background: linear-gradient(145deg, rgba(34, 197, 94, 0.20), rgba(16, 185, 129, 0.14));
+  border: 1px solid rgba(34, 197, 94, 0.42);
   box-shadow:
-    0 4px 12px -2px rgba(37, 99, 235, 0.18),
-    inset 0 1px 1px rgba(255, 255, 255, 0.7);
+    0 4px 14px -2px rgba(16, 185, 129, 0.22),
+    inset 0 1px 1px rgba(255, 255, 255, 0.78);
 }
 
 .dark .os-liquid-pill {
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.16), rgba(96, 165, 250, 0.14));
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(145deg, rgba(74, 222, 128, 0.20), rgba(16, 185, 129, 0.14));
+  border: 1px solid rgba(74, 222, 128, 0.34);
   box-shadow:
-    0 4px 14px -2px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    0 4px 16px -2px rgba(16, 185, 129, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 /* ================= SKELETON SHIMMER LOADERS ================= */

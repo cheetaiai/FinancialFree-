@@ -19,8 +19,16 @@ import {
   ShoppingSpend,
   VerifiedShoppingBill,
   PublicShareData,
+  PublicShareKind,
+  PaymentRequest,
+  PaymentRequestStatus,
   AdminNotification,
   AdminNotificationSoundType,
+  NotificationCategory,
+  AdminAuditLog,
+  CrashReport,
+  SupportTicket,
+  AdminOverviewMetrics,
   OfflineUpdateBundle
 } from '../types';
 import {
@@ -327,6 +335,41 @@ export function removeStoredToken() {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+export function getShareOrigin(): string {
+  if (typeof window === 'undefined') {
+    return 'https://financialfree.vercel.app';
+  }
+  const customDomain = (import.meta as any)?.env?.VITE_CUSTOM_APP_DOMAIN;
+  if (typeof customDomain === 'string' && customDomain.startsWith('http')) {
+    return customDomain.replace(/\/+$/, '');
+  }
+  if (
+    window.location.hostname === 'appassets.androidplatform.net' ||
+    window.location.protocol === 'file:'
+  ) {
+    const apiBase = (import.meta as any)?.env?.VITE_API_BASE_URL;
+    if (typeof apiBase === 'string' && apiBase.startsWith('http')) {
+      return apiBase.replace(/\/+$/, '');
+    }
+    return 'https://financialfree.vercel.app';
+  }
+  return window.location.origin;
+}
+
+export function resolveApiEndpoint(endpoint: string): string {
+  if (/^https?:\/\//i.test(endpoint)) {
+    return endpoint;
+  }
+  if (typeof window !== 'undefined' && (
+    window.location.hostname === 'appassets.androidplatform.net' ||
+    window.location.protocol === 'file:'
+  )) {
+    const base = ((import.meta as any)?.env?.VITE_API_BASE_URL || 'https://financialfree.vercel.app').replace(/\/+$/, '');
+    return `${base}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+  }
+  return endpoint;
+}
+
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers: Record<string, string> = {
@@ -338,7 +381,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(endpoint, {
+  const response = await fetch(resolveApiEndpoint(endpoint), {
     ...options,
     headers
   });
@@ -346,7 +389,10 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    throw new Error(data.error || `HTTP error ${response.status}`);
+    const err = new Error(data.error || `HTTP error ${response.status}`) as Error & { status?: number; expired?: boolean };
+    err.status = response.status;
+    err.expired = Boolean(data.expired);
+    throw err;
   }
 
   return data as T;
@@ -368,6 +414,9 @@ export const api = {
 
   checkApprovalStatus: (email: string) =>
     request<{ status: 'pending' | 'approved' | 'rejected' | 'not_found'; name?: string }>(`/api/auth/approval-status?email=${encodeURIComponent(email)}`),
+
+  getAdminSetupStatus: () =>
+    request<{ hasAdmin: boolean; requiresSetupKey: boolean }>('/api/auth/admin-setup-status'),
 
   fastTrackApproval: (email: string) =>
     request<{ success: boolean; token: string; user: User; message: string }>('/api/auth/fast-track-approval', {
@@ -431,7 +480,54 @@ export const api = {
       method: 'POST'
     }),
 
-  updateProfile: (data: { name?: string; phone?: string; avatar_url?: string }) =>
+  adminGetOverview: () =>
+    request<AdminOverviewMetrics>('/api/admin/overview'),
+
+  adminGetAuditLogs: () =>
+    request<{ logs: AdminAuditLog[] }>('/api/admin/audit-logs'),
+
+  submitCrashReport: (payload: {
+    app_version?: string;
+    platform?: 'android' | 'web';
+    device_info?: string;
+    route?: string;
+    message: string;
+    stack?: string;
+  }) =>
+    request<{ success: boolean; report: CrashReport }>('/api/crash-reports', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  adminGetCrashReports: () =>
+    request<{ reports: CrashReport[] }>('/api/admin/crash-reports'),
+
+  adminUpdateCrashReport: (id: string, status: 'open' | 'investigating' | 'resolved') =>
+    request<{ success: boolean; report: CrashReport }>(`/api/admin/crash-reports/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status })
+    }),
+
+  getSupportTickets: () =>
+    request<{ tickets: SupportTicket[] }>('/api/support/tickets'),
+
+  createSupportTicket: (payload: {
+    subject: string;
+    category?: SupportTicket['category'];
+    message: string;
+  }) =>
+    request<{ success: boolean; ticket: SupportTicket }>('/api/support/tickets', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  adminUpdateTicket: (id: string, payload: { status?: SupportTicket['status']; admin_note?: string }) =>
+    request<{ success: boolean; ticket: SupportTicket }>(`/api/admin/tickets/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    }),
+
+  updateProfile: (data: { name?: string; phone?: string; avatar_url?: string; upi_id?: string; mfa_enabled?: boolean }) =>
     request<{ success: boolean; user: User }>('/api/auth/profile', {
       method: 'PUT',
       body: JSON.stringify(data)
@@ -462,6 +558,11 @@ export const api = {
 
   getCurrentUser: () =>
     request<{ user: User }>('/api/auth/me'),
+
+  deleteOwnAccount: () =>
+    request<{ success: boolean; message: string }>('/api/auth/account', {
+      method: 'DELETE'
+    }),
 
   logout: () =>
     request<{ success: boolean }>('/api/auth/logout', { method: 'POST' }),
@@ -1146,10 +1247,17 @@ export const api = {
   sendAdminNotification: (payload: {
     title: string;
     body: string;
+    category?: NotificationCategory;
     targetUserId?: string;
     soundType?: AdminNotificationSoundType;
     priority?: 'normal' | 'high';
     includeApkUpdate?: boolean;
+    imageUrl?: string;
+    destinationScreen?: string;
+    scheduledAt?: string;
+    expiresAt?: string;
+    isDraft?: boolean;
+    lockScreenSensitive?: boolean;
   }) =>
     request<{ success: boolean; notification: AdminNotification }>('/api/admin/notifications', {
       method: 'POST',
@@ -1201,15 +1309,20 @@ export const api = {
       body: JSON.stringify({ image, mimeType })
     }),
 
-  // Public Share Link (Money Given & Taken Only)
+  // Public Share Link (Sanitized, Expiring)
   createPublicShare: (data: {
+    kind?: PublicShareKind;
     personId?: string;
     personName: string;
+    recipientName?: string;
+    upiId?: string;
+    referenceCode?: string;
     totalGiven: number;
     totalReturned: number;
     netBalance: number;
     currency?: string;
     note?: string;
+    expiresInDays?: number;
     transactions?: any[];
   }) =>
     request<{ success: boolean; shareId: string; shareUrl: string; data: PublicShareData }>('/api/share/create', {
@@ -1218,7 +1331,49 @@ export const api = {
     }),
 
   getPublicShare: (shareId: string) =>
-    request<PublicShareData>(`/api/share/${shareId}`)
+    request<PublicShareData>(`/api/share/${shareId}`),
+
+  // Payment Requests & Tracked UPI Handoffs
+  getPaymentRequests: () =>
+    request<{ paymentRequests: PaymentRequest[] }>('/api/payment-requests'),
+
+  createPaymentRequest: (data: {
+    personId?: string;
+    recipientName: string;
+    recipientPhone?: string;
+    recipientUpiId?: string;
+    payerName?: string;
+    amount: number;
+    currency?: string;
+    description: string;
+    expiresInDays?: number;
+    idempotencyKey?: string;
+  }) =>
+    request<{ success: boolean; paymentRequest: PaymentRequest; shareUrl: string }>('/api/payment-requests', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+
+  getPaymentRequestByRef: (ref: string) =>
+    request<{ paymentRequest: PaymentRequest }>(`/api/payment-requests/${encodeURIComponent(ref)}`),
+
+  updatePaymentRequestStatus: (ref: string, payload: {
+    status: PaymentRequestStatus;
+    upiAppPackage?: string;
+    upiTxnRef?: string;
+    upiResponseCode?: string;
+    statusNote?: string;
+  }) =>
+    request<{ success: boolean; paymentRequest: PaymentRequest }>(`/api/payment-requests/${encodeURIComponent(ref)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    }),
+
+  cancelPaymentRequest: (ref: string, reason?: string) =>
+    request<{ success: boolean; paymentRequest: PaymentRequest }>(`/api/payment-requests/${encodeURIComponent(ref)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
+    })
 };
 
 // ================= BACKGROUND OFFLINE PHONE SYNC WORKER =================

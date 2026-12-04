@@ -15,8 +15,8 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({ onComplete }) 
   const [stage, setStage] = useState<1 | 2>(1);
 
   useEffect(() => {
-    const t1 = setTimeout(() => setStage(2), 750);
-    const t2 = setTimeout(() => onComplete(), 2450);
+    const t1 = setTimeout(() => setStage(2), 300);
+    const t2 = setTimeout(() => onComplete(), 900);
 
     return () => {
       clearTimeout(t1);
@@ -139,7 +139,7 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({ onComplete }) 
       {/* Bottom Version & Skip */}
       <div className="absolute bottom-8 inset-x-0 flex items-center justify-center gap-4 px-6">
         <span className="text-[11px] font-semibold tracking-wider uppercase text-slate-400 font-mono">
-          v6.4.4 · Network + Cache + Memory
+          v6.5.0 · Local-First Vault
         </span>
         <button
           type="button"

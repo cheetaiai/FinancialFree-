@@ -2,7 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { api } from '../../lib/api';
-import { User, AdminNotificationSoundType } from '../../types';
+import {
+  User,
+  AdminNotificationSoundType,
+  NotificationCategory,
+  AdminAuditLog,
+  AdminOverviewMetrics,
+  CrashReport,
+  SupportTicket
+} from '../../types';
 import {
   adminApproveUserInFirestore,
   adminRejectUserInFirestore,
@@ -33,7 +41,11 @@ import {
   Check,
   Send,
   Bell,
-  Smartphone
+  Smartphone,
+  BarChart3,
+  FileSearch,
+  Bug,
+  LifeBuoy
 } from 'lucide-react';
 import { LiquidGlassCard } from '../ui/LiquidGlassCard';
 import { LiquidButton } from '../ui/LiquidButton';
@@ -70,21 +82,39 @@ export const AdminUserManagementCard: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const [adminOpTab, setAdminOpTab] = useState<'users' | 'overview' | 'push' | 'audit' | 'tickets'>('users');
+  const [overview, setOverview] = useState<AdminOverviewMetrics | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [crashReports, setCrashReports] = useState<CrashReport[]>([]);
+  const [ticketNotes, setTicketNotes] = useState<Record<string, string>>({});
+
   // Admin Broadcast Notification Composer state
   const [notifTitle, setNotifTitle] = useState('');
   const [notifBody, setNotifBody] = useState('');
+  const [notifCategory, setNotifCategory] = useState<NotificationCategory>('update');
+  const [notifDestinationScreen, setNotifDestinationScreen] = useState('/dashboard');
   const [notifTargetUserId, setNotifTargetUserId] = useState('all');
   const [notifSound, setNotifSound] = useState<AdminNotificationSoundType>('notification');
   const [notifPriority, setNotifPriority] = useState<'normal' | 'high'>('normal');
   const [notifIncludeApk, setNotifIncludeApk] = useState(false);
+  const [notifImageUrl, setNotifImageUrl] = useState('');
+  const [notifScheduledAt, setNotifScheduledAt] = useState('');
+  const [notifExpiresAt, setNotifExpiresAt] = useState('');
+  const [notifIsDraft, setNotifIsDraft] = useState(false);
+  const [notifLockSensitive, setNotifLockSensitive] = useState(false);
   const [isSendingNotif, setIsSendingNotif] = useState(false);
 
   const fetchUsers = async () => {
     try {
       setIsLoading(true);
-      const [usersRes, pendingRes] = await Promise.all([
+      const [usersRes, pendingRes, overviewRes, logsRes, ticketsRes, crashRes] = await Promise.all([
         api.adminGetUsers(),
-        api.adminGetPendingUsers().catch(() => ({ pendingUsers: [] }))
+        api.adminGetPendingUsers().catch(() => ({ pendingUsers: [] })),
+        api.adminGetOverview().catch(() => null),
+        api.adminGetAuditLogs().catch(() => ({ logs: [] })),
+        api.getSupportTickets().catch(() => ({ tickets: [] })),
+        api.adminGetCrashReports().catch(() => ({ reports: [] }))
       ]);
       if (usersRes && usersRes.users) {
         setUsers(usersRes.users);
@@ -92,6 +122,10 @@ export const AdminUserManagementCard: React.FC = () => {
       if (pendingRes && pendingRes.pendingUsers) {
         setPendingUsers(pendingRes.pendingUsers);
       }
+      if (overviewRes) setOverview(overviewRes);
+      if (logsRes?.logs) setAuditLogs(logsRes.logs);
+      if (ticketsRes?.tickets) setTickets(ticketsRes.tickets);
+      if (crashRes?.reports) setCrashReports(crashRes.reports);
     } catch (err: any) {
       console.warn('Failed to load admin user list:', err);
     } finally {
@@ -240,32 +274,73 @@ export const AdminUserManagementCard: React.FC = () => {
       const res = await api.sendAdminNotification({
         title: notifTitle.trim(),
         body: notifBody.trim(),
+        category: notifCategory,
         targetUserId: notifTargetUserId,
         soundType: notifSound,
         priority: notifPriority,
-        includeApkUpdate: notifIncludeApk
+        includeApkUpdate: notifIncludeApk,
+        destinationScreen: notifDestinationScreen || undefined,
+        imageUrl: notifImageUrl.trim() || undefined,
+        scheduledAt: notifScheduledAt ? new Date(notifScheduledAt).toISOString() : undefined,
+        expiresAt: notifExpiresAt ? new Date(notifExpiresAt).toISOString() : undefined,
+        isDraft: notifIsDraft,
+        lockScreenSensitive: notifLockSensitive
       });
-      if (res?.notification) {
+      if (res?.notification && !notifIsDraft) {
         await saveAppNotificationToFirestore(res.notification).catch(() => false);
       }
-      await sendAppNotification({
-        title: `Sent: ${notifTitle.trim()}`,
-        body: notifBody.trim(),
-        soundType: notifSound
-      }).catch(() => false);
+      if (!notifIsDraft) {
+        await sendAppNotification({
+          title: `Sent: ${notifTitle.trim()}`,
+          body: notifBody.trim(),
+          category: notifCategory,
+          destinationScreen: notifDestinationScreen,
+          soundType: notifSound
+        }).catch(() => false);
+      }
 
       window.dispatchEvent(new CustomEvent('financialfree_refresh_notifications'));
       showToast(
-        `Notification broadcasted to ${notifTargetUserId === 'all' ? 'all app users' : 'selected user'}!`,
+        notifIsDraft
+          ? 'Notification saved as Admin Draft.'
+          : `Notification broadcasted to ${notifTargetUserId === 'all' ? 'all app users' : 'selected user'}!`,
         'success'
       );
       setNotifTitle('');
       setNotifBody('');
+      setNotifImageUrl('');
+      setNotifScheduledAt('');
+      setNotifExpiresAt('');
+      setNotifIsDraft(false);
       setNotifIncludeApk(false);
+      await fetchUsers();
     } catch (err: any) {
       showToast(err?.message || 'Failed to send notification', 'error');
     } finally {
       setIsSendingNotif(false);
+    }
+  };
+
+  const handleUpdateTicketStatus = async (ticket: SupportTicket, status: SupportTicket['status']) => {
+    try {
+      await api.adminUpdateTicket(ticket.id, {
+        status,
+        admin_note: ticketNotes[ticket.id]?.trim() || ticket.admin_note
+      });
+      showToast(`Ticket "${ticket.subject}" marked ${status}.`, 'success');
+      await fetchUsers();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update ticket', 'error');
+    }
+  };
+
+  const handleUpdateCrashStatus = async (report: CrashReport, status: CrashReport['status']) => {
+    try {
+      await api.adminUpdateCrashReport(report.id, status);
+      showToast(`Crash report marked ${status}.`, 'success');
+      await fetchUsers();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update crash report', 'error');
     }
   };
 
@@ -334,7 +409,63 @@ export const AdminUserManagementCard: React.FC = () => {
         </div>
       </div>
 
+      {/* Admin Operations Switcher Tabs */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+        {[
+          { id: 'users', label: `Users & Approvals (${users.length})`, icon: Users },
+          { id: 'overview', label: 'System Overview', icon: BarChart3 },
+          { id: 'push', label: 'Push Composer', icon: Bell },
+          { id: 'audit', label: `Audit Logs (${auditLogs.length})`, icon: FileSearch },
+          { id: 'tickets', label: `Tickets & Crashes (${tickets.length + crashReports.length})`, icon: LifeBuoy }
+        ].map(t => {
+          const Icon = t.icon;
+          const active = adminOpTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setAdminOpTab(t.id as typeof adminOpTab)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all border ${
+                active
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35 shadow-xs'
+                  : 'bg-white/50 dark:bg-white/5 text-slate-600 dark:text-slate-300 border-slate-200/70 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/10'
+              }`}
+            >
+              <Icon size={13} />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* OVERVIEW & TELEMETRY TAB */}
+      {adminOpTab === 'overview' && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+          {[
+            { label: 'Total Users', value: overview?.totalUsers ?? users.length },
+            { label: 'Pending Approvals', value: overview?.pendingUsers ?? pendingUsers.length },
+            { label: 'Approved Users', value: overview?.approvedUsers ?? users.length },
+            { label: 'Active Contacts', value: overview?.totalPeople ?? 0 },
+            { label: 'Transactions', value: overview?.totalTransactions ?? 0 },
+            { label: 'Payment Requests', value: overview?.totalPaymentRequests ?? 0 },
+            { label: 'Completed Requests', value: overview?.completedPaymentRequests ?? 0 },
+            { label: 'Open Tickets / Bugs', value: (overview?.openTickets ?? 0) + (overview?.openCrashReports ?? 0) }
+          ].map(card => (
+            <div
+              key={card.label}
+              className="p-3 rounded-2xl liquid-glass-secondary border border-slate-200/60 dark:border-white/10"
+            >
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{card.label}</div>
+              <div className="text-base font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                {card.value}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* ADMIN PUSH NOTIFICATION COMPOSER (Send Real Notifications to App Users) */}
+      {(adminOpTab === 'push' || adminOpTab === 'users') && (
       <form
         onSubmit={handleSendAdminNotification}
         className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-blue-500/10 via-indigo-500/5 to-emerald-500/10 border border-blue-500/30 space-y-3.5"
@@ -348,11 +479,11 @@ export const AdminUserManagementCard: React.FC = () => {
               <h4 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
                 <span>Send Notification to App Users</span>
                 <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                  Live Push + Sound
+                  Categorized Push + Deep Link
                 </span>
               </h4>
               <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                Broadcast real OS alerts, payment chime triggers, or Android APK update prompts directly to users.
+                Broadcast categorized alerts, deep-linked navigation notices, or v6.5.0 APK update prompts.
               </p>
             </div>
           </div>
@@ -368,7 +499,7 @@ export const AdminUserManagementCard: React.FC = () => {
               required
               value={notifTitle}
               onChange={e => setNotifTitle(e.target.value)}
-              placeholder="e.g., Financial Free v.6.4.4 Update Ready"
+              placeholder="e.g., FinancialFree v6.5.0 Update Ready"
               className="w-full px-3.5 py-2 rounded-xl text-xs font-medium glass-input"
             />
           </div>
@@ -402,11 +533,88 @@ export const AdminUserManagementCard: React.FC = () => {
                 className="w-full px-3 py-2 rounded-xl text-xs font-medium glass-input"
               >
                 <option value="notification">Notification Chime</option>
-                <option value="payment-given">Faaah / Money Out FX</option>
-                <option value="payment-returned">Duck Toy / Return FX</option>
+                <option value="payment-given">Payment Out FX</option>
+                <option value="payment-returned">Return Chime FX</option>
                 <option value="none">Silent</option>
               </select>
             </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+              Category
+            </label>
+            <select
+              value={notifCategory}
+              onChange={e => setNotifCategory(e.target.value as NotificationCategory)}
+              className="w-full px-3 py-2 rounded-xl text-xs font-medium glass-input"
+            >
+              <option value="update">App Update</option>
+              <option value="app_update">APK / Play Release</option>
+              <option value="payment_request">Payment Request</option>
+              <option value="reminder">Due Reminder</option>
+              <option value="security">Security Alert</option>
+              <option value="alert">General Alert</option>
+              <option value="promotion">Notice / Highlight</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+              Destination Screen
+            </label>
+            <select
+              value={notifDestinationScreen}
+              onChange={e => setNotifDestinationScreen(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl text-xs font-medium glass-input"
+            >
+              <option value="/dashboard">/dashboard (Overview)</option>
+              <option value="/people">/people (Contacts &amp; UPI)</option>
+              <option value="/transactions">/transactions (Ledger)</option>
+              <option value="/reminders">/reminders (Alerts)</option>
+              <option value="/shopping">/shopping (Daily Spends)</option>
+              <option value="/settings">/settings (Preferences)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+              Banner Image URL (Optional)
+            </label>
+            <input
+              type="url"
+              value={notifImageUrl}
+              onChange={e => setNotifImageUrl(e.target.value)}
+              placeholder="https://..."
+              className="w-full px-3 py-2 rounded-xl text-xs font-medium glass-input"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+              Schedule At (Optional)
+            </label>
+            <input
+              type="datetime-local"
+              value={notifScheduledAt}
+              onChange={e => setNotifScheduledAt(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl text-xs font-medium glass-input"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+              Expires At (Optional)
+            </label>
+            <input
+              type="datetime-local"
+              value={notifExpiresAt}
+              onChange={e => setNotifExpiresAt(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl text-xs font-medium glass-input"
+            />
           </div>
         </div>
 
@@ -419,14 +627,14 @@ export const AdminUserManagementCard: React.FC = () => {
             required
             value={notifBody}
             onChange={e => setNotifBody(e.target.value)}
-            placeholder="Write an announcement, reminder, or APK update alert to deliver to users..."
+            placeholder="Write an announcement, reminder, or v6.5.0 update notice to deliver to users..."
             className="w-full px-3.5 py-2 rounded-xl text-xs font-medium glass-input resize-none"
           />
         </div>
 
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-4 flex-wrap text-xs">
-            <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+          <div className="flex items-center gap-3.5 flex-wrap text-xs">
+            <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
               <input
                 type="checkbox"
                 checked={notifIncludeApk}
@@ -434,17 +642,37 @@ export const AdminUserManagementCard: React.FC = () => {
                 className="rounded border-slate-300 text-blue-600"
               />
               <Smartphone size={14} className="text-indigo-500" />
-              <span>Attach Android APK Update Download</span>
+              <span>Attach APK Link</span>
             </label>
 
-            <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+            <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
               <input
                 type="checkbox"
                 checked={notifPriority === 'high'}
                 onChange={e => setNotifPriority(e.target.checked ? 'high' : 'normal')}
                 className="rounded border-slate-300 text-rose-600"
               />
-              <span>High Priority Alert</span>
+              <span>High Priority</span>
+            </label>
+
+            <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={notifLockSensitive}
+                onChange={e => setNotifLockSensitive(e.target.checked)}
+                className="rounded border-slate-300 text-amber-600"
+              />
+              <span>Mask Sensitive</span>
+            </label>
+
+            <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={notifIsDraft}
+                onChange={e => setNotifIsDraft(e.target.checked)}
+                className="rounded border-slate-300 text-slate-600"
+              />
+              <span>Save Draft</span>
             </label>
           </div>
 
@@ -456,10 +684,142 @@ export const AdminUserManagementCard: React.FC = () => {
             icon={<Send size={13} />}
             className="bg-gradient-to-r from-blue-600 to-indigo-600 font-bold"
           >
-            Send Notification Now
+            {notifIsDraft ? 'Save Draft' : 'Send Notification Now'}
           </LiquidButton>
         </div>
       </form>
+      )}
+
+      {/* ADMIN AUDIT LOGS TAB */}
+      {adminOpTab === 'audit' && (
+        <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+          {auditLogs.length === 0 ? (
+            <div className="p-4 rounded-2xl liquid-glass-secondary text-xs text-slate-400 text-center">
+              No administrative audit entries recorded yet.
+            </div>
+          ) : (
+            auditLogs.map(log => (
+              <div
+                key={log.id}
+                className="p-3 rounded-xl liquid-glass-secondary border border-slate-200/60 dark:border-white/10 flex items-start justify-between gap-3 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                    <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-300 font-mono text-[10px]">
+                      {log.action}
+                    </span>
+                    <span className="text-[11px] text-slate-500 font-mono">{log.actor_email}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">{log.summary}</div>
+                </div>
+                <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                  {new Date(log.created_at).toLocaleString()}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* SUPPORT TICKETS & CRASH REPORTS TAB */}
+      {adminOpTab === 'tickets' && (
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <h4 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+              <LifeBuoy size={13} className="text-blue-500" />
+              <span>User Support Tickets ({tickets.length})</span>
+            </h4>
+            {tickets.length === 0 ? (
+              <div className="p-3 rounded-xl liquid-glass-secondary text-xs text-slate-400">
+                No support tickets pending review.
+              </div>
+            ) : (
+              tickets.map(ticket => (
+                <div
+                  key={ticket.id}
+                  className="p-3 rounded-xl liquid-glass-secondary border border-slate-200/60 dark:border-white/10 space-y-2 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-slate-900 dark:text-white">{ticket.subject}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {ticket.user_email} • {ticket.category}
+                      </div>
+                      <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-1">{ticket.message}</p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0">
+                      {ticket.status}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <input
+                      type="text"
+                      value={ticketNotes[ticket.id] ?? ticket.admin_note ?? ''}
+                      onChange={e => setTicketNotes(prev => ({ ...prev, [ticket.id]: e.target.value }))}
+                      placeholder="Add admin response note..."
+                      className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg text-[11px] glass-input"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateTicketStatus(ticket, 'in_review')}
+                      className="px-2.5 py-1.5 rounded-lg bg-blue-500/15 text-blue-700 dark:text-blue-300 font-bold text-[11px] cursor-pointer"
+                    >
+                      In Review
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateTicketStatus(ticket, 'resolved')}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-[11px] cursor-pointer"
+                    >
+                      Resolve
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+              <Bug size={13} className="text-rose-500" />
+              <span>App &amp; Android Crash Reports ({crashReports.length})</span>
+            </h4>
+            {crashReports.length === 0 ? (
+              <div className="p-3 rounded-xl liquid-glass-secondary text-xs text-slate-400">
+                No crash reports recorded.
+              </div>
+            ) : (
+              crashReports.map(rep => (
+                <div
+                  key={rep.id}
+                  className="p-3 rounded-xl liquid-glass-secondary border border-slate-200/60 dark:border-white/10 flex items-start justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 dark:text-white truncate">{rep.message}</div>
+                    <div className="text-[11px] text-slate-500 font-mono">
+                      v{rep.app_version} • {rep.platform} {rep.route ? `• ${rep.route}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-rose-500/15 text-rose-700 dark:text-rose-300">
+                      {rep.status}
+                    </span>
+                    {rep.status !== 'resolved' && (
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateCrashStatus(rep, 'resolved')}
+                        className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold cursor-pointer"
+                      >
+                        Resolve
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ADMIN APPROVAL PIPELINE DIAGNOSTIC SUITE */}
       {(isDiagnosticOpen || diagnosticResult) && (

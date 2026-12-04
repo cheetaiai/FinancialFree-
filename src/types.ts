@@ -14,6 +14,9 @@ export interface User {
   email_verified?: boolean;
   approval_status?: 'pending' | 'approved' | 'rejected';
   avatar_url?: string;
+  upi_id?: string;
+  mfa_enabled?: boolean;
+  firebase_uid?: string;
   created_at: string;
   updated_at: string;
 }
@@ -296,12 +299,18 @@ export interface FeatureAdvantage {
 export interface AppUpdateInfo {
   currentVersion: string;
   latestVersion: string;
+  versionCode?: number;
   releaseDate: string;
   releaseTitle: string;
   isAvailable: boolean;
   totalBytes: number;
   totalSizeMB: number;
   totalSizeFormatted: string;
+  apkSha256?: string;
+  apkDownloadUrl?: string;
+  aabSizeBytes?: number;
+  aabSizeFormatted?: string;
+  aabDownloadUrl?: string;
   fileCount: number;
   files: AppUpdateFile[];
   releaseNotes: string[];
@@ -413,20 +422,77 @@ export interface PublicShareTransaction {
   notes?: string;
 }
 
+export type PublicShareKind = 'ledger' | 'payment_request' | 'transaction' | 'record' | 'invite' | 'account' | 'notification';
+
 export interface PublicShareData {
   shareId: string;
+  kind?: PublicShareKind;
   userId?: string;
   personId?: string;
   personName: string;
+  recipientName?: string;
+  upiId?: string;
+  referenceCode?: string;
   totalGiven: number;
   totalReturned: number;
   netBalance: number;
   currency: string;
   status: 'receivable' | 'payable' | 'settled';
   note?: string;
+  expiresAt?: string;
+  isExpired?: boolean;
   transactions: PublicShareTransaction[];
   createdAt: string;
+  updatedAt?: string;
 }
+
+export type PaymentRequestStatus =
+  | 'Pending'
+  | 'Processing'
+  | 'Completed'
+  | 'Cancelled'
+  | 'Expired'
+  | 'Failed'
+  | 'Unverified';
+
+export interface PaymentRequest {
+  id: string;
+  reference: string;
+  user_id: string;
+  creator_name?: string;
+  person_id?: string;
+  recipient_name: string;
+  recipient_phone?: string;
+  recipient_upi_id?: string;
+  payer_name?: string;
+  amount: number;
+  currency: string;
+  description: string;
+  status: PaymentRequestStatus;
+  share_id?: string;
+  share_url?: string;
+  upi_app_package?: string;
+  upi_txn_ref?: string;
+  upi_response_code?: string;
+  status_note?: string;
+  idempotency_key?: string;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string;
+  cancelled_at?: string;
+}
+
+export type NotificationCategory =
+  | 'reminder'
+  | 'transaction'
+  | 'transaction_alert'
+  | 'payment_request'
+  | 'security'
+  | 'update'
+  | 'app_update'
+  | 'promotion'
+  | 'alert';
 
 export type AdminNotificationSoundType = 'notification' | 'payment-given' | 'payment-returned' | 'none';
 
@@ -434,16 +500,80 @@ export interface AdminNotification {
   id: string;
   title: string;
   body: string;
+  category?: NotificationCategory;
   targetUserId: string;
   soundType: AdminNotificationSoundType;
   priority: 'normal' | 'high';
   includeApkUpdate?: boolean;
   apkDownloadUrl?: string;
+  imageUrl?: string;
+  destinationScreen?: string;
+  scheduledAt?: string;
+  expiresAt?: string;
+  isDraft?: boolean;
+  lockScreenSensitive?: boolean;
+  deliveryStats?: {
+    targetedCount: number;
+    readCount: number;
+  };
   senderName?: string;
   senderId?: string;
   readBy?: string[];
   is_read?: boolean;
   createdAt: string;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  actor_id: string;
+  actor_email: string;
+  action: string;
+  target_type: 'user' | 'notification' | 'payment_request' | 'system' | 'ticket';
+  target_id?: string;
+  summary: string;
+  created_at: string;
+}
+
+export interface CrashReport {
+  id: string;
+  user_id?: string;
+  app_version: string;
+  platform: 'android' | 'web';
+  device_info?: string;
+  route?: string;
+  message: string;
+  stack?: string;
+  status: 'open' | 'investigating' | 'resolved';
+  created_at: string;
+}
+
+export interface SupportTicket {
+  id: string;
+  user_id: string;
+  user_email: string;
+  subject: string;
+  category: 'payment_upi' | 'share_link' | 'account_auth' | 'bug' | 'other';
+  message: string;
+  status: 'open' | 'in_review' | 'resolved';
+  admin_note?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminOverviewMetrics {
+  totalUsers: number;
+  pendingUsers: number;
+  approvedUsers: number;
+  totalPeople: number;
+  totalTransactions: number;
+  totalPaymentRequests: number;
+  pendingPaymentRequests: number;
+  completedPaymentRequests: number;
+  totalNotifications: number;
+  openTickets: number;
+  openCrashReports: number;
+  releaseVersion: string;
+  releaseVersionCode: number;
 }
 
 export interface OfflineUpdateBundle {
@@ -453,6 +583,7 @@ export interface OfflineUpdateBundle {
   offlineReady: boolean;
   totalSizeMB: number;
   totalSizeFormatted: string;
+  apkSha256?: string;
   apkDownloadUrl: string;
   aabDownloadUrl?: string;
   projectZipUrl?: string;

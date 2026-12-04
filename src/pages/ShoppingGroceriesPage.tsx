@@ -644,7 +644,7 @@ export const ShoppingGroceriesPage: React.FC = () => {
                 type="button"
                 onClick={openUpdateModal}
                 className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer"
-                title="Download offline update to unlock v.6.4.4 Pro enhancements"
+                title="Download offline update to unlock v6.5.0 Pro enhancements"
               >
                 ✨ {latestVersion} Offline Update Available • Unlock Pro
               </button>

@@ -151,7 +151,7 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({ className = ''
                 </div>
 
                 <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 font-medium">
-                  FinancialFree Pro Enterprise: 6.0 GB Ultra Turbo Engine, 5-Second Offline Alerts, 404 Recovery & Camera AI.
+                  FinancialFree v{latestVersion}: Verified App Links, Tracked Payment Requests, Native UPI Chooser &amp; Faster Startup.
                 </p>
 
                 {/* Feature highlight badges */}
@@ -162,15 +162,15 @@ export const AppUpdateBanner: React.FC<AppUpdateBannerProps> = ({ className = ''
                   </span>
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold border border-indigo-500/20">
                     <FileText size={12} />
-                    <span>Admin Diagnostics</span>
+                    <span>Admin Ops Center</span>
                   </span>
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px] font-bold border border-amber-500/20">
                     <Sparkles size={12} />
-                    <span>Immortal Share Engine</span>
+                    <span>Verified App Links</span>
                   </span>
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold border border-emerald-500/20">
                     <Layers size={12} />
-                    <span>6.0 GB High-Speed Vault</span>
+                    <span>Offline Cache Vault</span>
                   </span>
                 </div>
               </div>

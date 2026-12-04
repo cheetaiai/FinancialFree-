@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application' version '8.7.3' apply false
 }
 
+subprojects {
+    layout.buildDirectory.set(file("/tmp/ff-android-build/${project.name}"))
+}
+
 tasks.register('clean', Delete) {
     delete rootProject.layout.buildDirectory
+    delete file("/tmp/ff-android-build")
 }

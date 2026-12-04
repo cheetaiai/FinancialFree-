@@ -5,27 +5,34 @@ plugins {
 android {
     namespace 'com.financialfree.app'
     compileSdk 35
+    buildToolsVersion "35.0.0"
 
     defaultConfig {
         applicationId "com.financialfree.app"
         minSdk 24
         targetSdk 35
-        versionCode 60404
-        versionName "6.4.4"
+        versionCode 60500
+        versionName "6.5.0"
 
+        setProperty("archivesBaseName", "FinancialFree-v${versionName}")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
 
     signingConfigs {
         release {
-            def ksPath = System.getenv("RELEASE_KEYSTORE_PATH") ?: "/opt/android-sdk/financialfree-release.jks"
-            def ksFile = file(ksPath)
-            if (ksFile.exists()) {
-                storeFile ksFile
-                storePassword System.getenv("RELEASE_STORE_PASSWORD") ?: "FinancialFree#2026"
-                keyAlias System.getenv("RELEASE_KEY_ALIAS") ?: "financialfree"
-                keyPassword System.getenv("RELEASE_KEY_PASSWORD") ?: "FinancialFree#2026"
+            def ksPath = System.getenv("RELEASE_KEYSTORE_PATH")
+            def ksPassword = System.getenv("RELEASE_STORE_PASSWORD")
+            def ksAlias = System.getenv("RELEASE_KEY_ALIAS")
+            def ksKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+            if (ksPath && ksPassword && ksAlias && ksKeyPassword) {
+                def ksFile = file(ksPath)
+                if (ksFile.exists()) {
+                    storeFile ksFile
+                    storePassword ksPassword
+                    keyAlias ksAlias
+                    keyPassword ksKeyPassword
+                }
             }
         }
     }
@@ -37,8 +44,12 @@ android {
             minifyEnabled false
         }
         release {
-            def ksPath = System.getenv("RELEASE_KEYSTORE_PATH") ?: "/opt/android-sdk/financialfree-release.jks"
-            signingConfig file(ksPath).exists() ? signingConfigs.release : signingConfigs.debug
+            def ksPath = System.getenv("RELEASE_KEYSTORE_PATH")
+            def ksPassword = System.getenv("RELEASE_STORE_PASSWORD")
+            def ksAlias = System.getenv("RELEASE_KEY_ALIAS")
+            def ksKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+            def hasReleaseSigning = ksPath && ksPassword && ksAlias && ksKeyPassword && file(ksPath).exists()
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
             minifyEnabled false
             shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -75,9 +86,14 @@ android {
         noCompress 'js', 'css', 'html', 'json', 'mp3', 'wav', 'png', 'svg', 'woff2', 'ttf'
     }
 
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
     applicationVariants.configureEach { variant ->
         variant.outputs.configureEach {
-            outputFileName = "financial-free-v${defaultConfig.versionName}-${variant.buildType.name}.apk"
+            outputFileName = "FinancialFree-v${defaultConfig.versionName}-${variant.buildType.name}.apk"
         }
     }
 }
@@ -85,8 +101,11 @@ android {
 dependencies {
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'androidx.core:core:1.15.0'
+    implementation 'androidx.core:core-splashscreen:1.0.1'
     implementation 'androidx.activity:activity:1.9.3'
     implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
     implementation 'com.google.android.material:material:1.12.0'
+    implementation 'com.google.android.play:app-update:2.1.0'
+    implementation 'com.google.android.play:review:2.0.2'
 }

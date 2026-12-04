@@ -1,9 +1,21 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Bell, Check, CheckCircle2, Download, RefreshCw, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  Bell,
+  Check,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  Tag
+} from 'lucide-react';
 import { LiquidModal } from '../ui/LiquidModal';
 import { LiquidButton } from '../ui/LiquidButton';
 import { ListRowSkeleton } from '../ui/LiquidSkeleton';
-import { AdminNotification } from '../../types';
+import { AdminNotification, NotificationCategory } from '../../types';
 import { api } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -46,9 +58,15 @@ export function useAdminNotificationsSync() {
         }
       }
 
-      const list = Array.from(mergedMap.values()).sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
+      const nowMs = Date.now();
+      const list = Array.from(mergedMap.values())
+        .filter(n => {
+          if (n.isDraft) return false;
+          if (n.expiresAt && new Date(n.expiresAt).getTime() <= nowMs) return false;
+          return true;
+        })
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
       setNotifications(list);
 
       if (announceNew && list.length > 0) {
@@ -64,7 +82,6 @@ export function useAdminNotificationsSync() {
           const nextSeen = Array.from(new Set([...seenIds, ...freshUnread.map(n => n.id)])).slice(-100);
           localStorage.setItem(SEEN_ADMIN_NOTIFS_KEY, JSON.stringify(nextSeen));
 
-          // Play custom selected chime + trigger OS notification
           if (latest.soundType === 'payment-given') {
             playFaaahSound();
           } else if (latest.soundType === 'payment-returned') {
@@ -74,15 +91,21 @@ export function useAdminNotificationsSync() {
           }
 
           showToast(latest.body, latest.priority === 'high' ? 'warning' : 'info', {
-            title: `📢 ${latest.title}`,
+            title: latest.title,
             durationMs: 6500
           });
 
+          const displayBody = latest.lockScreenSensitive
+            ? 'You have a new FinancialFree account update. Open the app to view details.'
+            : latest.body;
+
           sendAppNotification({
             title: latest.title,
-            body: latest.body,
+            body: displayBody,
             tag: `ff_admin_${latest.id}`,
-            soundType: 'none' // sound already triggered above
+            category: latest.category || 'alert',
+            destinationScreen: latest.destinationScreen,
+            soundType: 'none'
           }).catch(() => {});
         }
       }
@@ -105,7 +128,7 @@ export function useAdminNotificationsSync() {
     };
   }, [isAuthenticated, fetchNotifications]);
 
-  // Announce pending Android APK update notification once per session until user downloads latest APK
+  // Announce pending Android APK update notification once per session until acknowledged/downloaded
   useEffect(() => {
     if (!isAuthenticated || !isApkUpdatePending) return;
     try {
@@ -113,27 +136,30 @@ export function useAdminNotificationsSync() {
       sessionStorage.setItem(APK_NOTIF_ANNOUNCED_KEY, 'true');
     } catch {}
 
+    const cleanVer = String(latestVersion || '6.5.0').replace(/^v\.?/i, '');
     const timer = setTimeout(() => {
       playNotificationSound();
       showToast(
-        `New Android APK (${latestVersion}) is available. Download the latest APK to update and clear this notification.`,
+        `FinancialFree v${cleanVer} Android APK is available. Update once to clear this notice.`,
         'info',
         {
-          title: `📱 Android APK Update Available (${latestVersion})`,
+          title: `Android APK Update Ready (v${cleanVer})`,
           action: {
             label: 'Download APK',
             onClick: () => {
               void downloadLatestApk();
             }
           },
-          durationMs: 8000
+          durationMs: 7500
         }
       );
 
       sendAppNotification({
-        title: `Android APK Update (${latestVersion})`,
-        body: `Download the latest FinancialFree ${latestVersion} Android APK to stay up to date.`,
-        tag: `ff_apk_update_${latestVersion}`,
+        title: `Android APK Update (v${cleanVer})`,
+        body: `FinancialFree v${cleanVer} release APK is available.`,
+        tag: `ff_apk_update_${cleanVer}`,
+        category: 'app_update',
+        destinationScreen: '/settings',
         soundType: 'none'
       }).catch(() => {});
     }, 900);
@@ -168,7 +194,20 @@ interface NotificationCenterDrawerProps {
   onRefresh: () => void;
   onMarkAsRead: (id: string) => void;
   onNavigateToReminders?: () => void;
+  onNavigateScreen?: (destination: string) => void;
   overdueReminderCount?: number;
+}
+
+type CategoryFilter = 'all' | 'payments' | 'reminders' | 'updates' | 'security' | 'promotions';
+
+function matchesCategoryFilter(cat: NotificationCategory | undefined, filter: CategoryFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'payments') return cat === 'transaction' || cat === 'transaction_alert' || cat === 'payment_request';
+  if (filter === 'reminders') return cat === 'reminder';
+  if (filter === 'updates') return cat === 'update' || cat === 'app_update';
+  if (filter === 'security') return cat === 'security' || cat === 'alert';
+  if (filter === 'promotions') return cat === 'promotion';
+  return true;
 }
 
 export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> = ({
@@ -179,10 +218,19 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
   onRefresh,
   onMarkAsRead,
   onNavigateToReminders,
+  onNavigateScreen,
   overdueReminderCount = 0
 }) => {
-  const { isApkUpdatePending, latestVersion, downloadLatestApk, markApkDownloaded } = useAppUpdate();
+  const { isApkUpdatePending, latestVersion, totalSizeFormatted, downloadLatestApk, markApkDownloaded, triggerPlayInAppUpdate } = useAppUpdate();
   const [isDownloadingApk, setIsDownloadingApk] = useState(false);
+  const [activeFilter, setActiveFilter] = useState<CategoryFilter>('all');
+
+  const cleanVer = String(latestVersion || '6.5.0').replace(/^v\.?/i, '');
+
+  const filteredNotifications = useMemo(
+    () => notifications.filter(n => matchesCategoryFilter(n.category, activeFilter)),
+    [notifications, activeFilter]
+  );
 
   const handleDownloadApkFromNotif = async (url?: string, adminNotifId?: string) => {
     setIsDownloadingApk(true);
@@ -201,7 +249,7 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
       isOpen={isOpen}
       onClose={onClose}
       title="Notification Center"
-      subtitle="Real-time admin announcements, APK update notices & payment reminders"
+      subtitle="Categorized alerts, deep-linked actions, and one-time release updates"
       maxWidth="md"
     >
       <div className="space-y-4">
@@ -234,63 +282,98 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
           </LiquidButton>
         </div>
 
+        {/* Category Filter Tabs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+          {[
+            { id: 'all', label: 'All' },
+            { id: 'payments', label: 'Payments' },
+            { id: 'reminders', label: 'Reminders' },
+            { id: 'updates', label: 'Updates' },
+            { id: 'security', label: 'Security' },
+            { id: 'promotions', label: 'Notices' }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveFilter(tab.id as CategoryFilter)}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
+                activeFilter === tab.id
+                  ? 'bg-emerald-500 text-white shadow-sm'
+                  : 'bg-slate-200/70 dark:bg-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-300/70'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
         {/* Notifications List */}
-        {isLoading && notifications.length === 0 && !isApkUpdatePending ? (
+        {isLoading && filteredNotifications.length === 0 && !isApkUpdatePending ? (
           <ListRowSkeleton count={3} />
-        ) : !isApkUpdatePending && notifications.length === 0 ? (
+        ) : !isApkUpdatePending && filteredNotifications.length === 0 ? (
           <div className="p-8 rounded-2xl bg-slate-100/70 dark:bg-slate-900/50 border border-dashed border-slate-300 dark:border-white/10 text-center space-y-2">
-            <Sparkles size={26} className="mx-auto text-blue-500" />
+            <Sparkles size={26} className="mx-auto text-emerald-500" />
             <div className="text-sm font-bold text-slate-900 dark:text-white">
               All Caught Up!
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Admin announcements, app update alerts, and system notifications will appear here automatically.
+              Admin announcements, payment request updates, and security alerts will appear here.
             </p>
           </div>
         ) : (
-          <div className="space-y-2.5 max-h-[60vh] overflow-y-auto pr-1">
-            {/* Persistent APK Update Notification — Shown before update download, disappears once downloaded */}
-            {isApkUpdatePending && (
-              <div className="p-3.5 rounded-2xl border bg-gradient-to-br from-indigo-500/15 via-blue-500/10 to-emerald-500/10 border-indigo-500/40 shadow-sm space-y-2.5">
+          <div className="space-y-2.5 max-h-[58vh] overflow-y-auto pr-1">
+            {/* One-Time Release Notification — Disappears permanently for v6.5.0 once updated or downloaded */}
+            {isApkUpdatePending && (activeFilter === 'all' || activeFilter === 'updates') && (
+              <div className="p-3.5 rounded-2xl border bg-gradient-to-br from-emerald-500/15 via-blue-500/10 to-teal-500/10 border-emerald-500/40 shadow-sm space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
                       <Smartphone size={16} />
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <h4 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
-                          Latest Android APK Update Ready
+                          FinancialFree v{cleanVer} Release Ready
                         </h4>
-                        <span className="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-mono font-bold">
-                          {latestVersion}
+                        <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-mono font-bold">
+                          v{cleanVer} • {totalSizeFormatted}
                         </span>
                       </div>
                       <div className="text-[10px] text-slate-600 dark:text-slate-300">
-                        System Release Channel • Signed APK Package
+                        Play In-App Updates + Signed APK Fallback
                       </div>
                     </div>
                   </div>
                 </div>
 
                 <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-                  A newer Android APK ({latestVersion}) is available. Download and install the latest APK package—this notification will automatically clear after download.
+                  Upgrade once to FinancialFree v{cleanVer} for verified App Links, tracked Payment Requests, and native UPI chooser. Clears automatically after update.
                 </p>
 
-                <button
-                  type="button"
-                  disabled={isDownloadingApk}
-                  onClick={() => handleDownloadApkFromNotif('/api/download-apk')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white text-xs font-bold shadow-md cursor-pointer transition-all active:scale-95 disabled:opacity-60"
-                >
-                  <Smartphone size={13} />
-                  <span>{isDownloadingApk ? 'Downloading APK...' : `Download Latest APK (${latestVersion})`}</span>
-                  <Download size={12} />
-                </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    disabled={isDownloadingApk}
+                    onClick={() => handleDownloadApkFromNotif('/api/download-apk')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold shadow-md cursor-pointer transition-all active:scale-95 disabled:opacity-60"
+                  >
+                    <Smartphone size={13} />
+                    <span>{isDownloadingApk ? 'Downloading APK...' : `Download Signed APK (v${cleanVer})`}</span>
+                    <Download size={12} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => triggerPlayInAppUpdate()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-800 border border-slate-300/70 dark:border-white/15 text-slate-800 dark:text-white text-xs font-bold cursor-pointer hover:bg-white"
+                  >
+                    <span>Play Store Check</span>
+                  </button>
+                </div>
               </div>
             )}
 
-            {notifications.map(item => (
+            {filteredNotifications.map(item => (
               <div
                 key={item.id}
                 className={`p-3.5 rounded-2xl border transition-all space-y-2 ${
@@ -304,14 +387,24 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
                     <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
                       item.priority === 'high'
                         ? 'bg-rose-500/20 text-rose-600 dark:text-rose-400'
-                        : 'bg-blue-500/20 text-blue-600 dark:text-blue-400'
+                        : item.category === 'security'
+                        ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                        : 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
                     }`}>
-                      <ShieldCheck size={16} />
+                      {item.priority === 'high' ? <ShieldAlert size={16} /> : <ShieldCheck size={16} />}
                     </div>
                     <div className="min-w-0">
-                      <h4 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white truncate">
-                        {item.title}
-                      </h4>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <h4 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white truncate">
+                          {item.title}
+                        </h4>
+                        {item.category && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-slate-200/70 dark:bg-white/10 text-[9px] font-bold uppercase text-slate-600 dark:text-slate-300">
+                            <Tag size={9} />
+                            {item.category.replace('_', ' ')}
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[10px] text-slate-500 dark:text-slate-400">
                         {item.senderName || 'FinancialFree Admin'} •{' '}
                         {new Date(item.createdAt).toLocaleString(undefined, {
@@ -344,20 +437,45 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
                   {item.body}
                 </p>
 
-                {item.includeApkUpdate && isApkUpdatePending && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      markApkDownloaded(latestVersion);
-                      void handleDownloadApkFromNotif(item.apkDownloadUrl || '/api/download-apk', item.id);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 text-white text-[11px] font-bold shadow-sm hover:opacity-95 cursor-pointer"
-                  >
-                    <Smartphone size={13} />
-                    <span>Download Android APK ({latestVersion})</span>
-                    <Download size={12} />
-                  </button>
+                {item.imageUrl && (
+                  <img
+                    src={item.imageUrl}
+                    alt={item.title}
+                    className="w-full max-h-40 object-cover rounded-xl border border-slate-200/60 dark:border-white/10"
+                  />
                 )}
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  {item.destinationScreen && onNavigateScreen && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onMarkAsRead(item.id);
+                        onClose();
+                        onNavigateScreen(item.destinationScreen!);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer shadow-xs"
+                    >
+                      <span>Open Screen</span>
+                      <ExternalLink size={11} />
+                    </button>
+                  )}
+
+                  {item.includeApkUpdate && isApkUpdatePending && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        markApkDownloaded(cleanVer);
+                        void handleDownloadApkFromNotif(item.apkDownloadUrl || '/api/download-apk', item.id);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 text-white text-[11px] font-bold shadow-sm hover:opacity-95 cursor-pointer"
+                    >
+                      <Smartphone size={13} />
+                      <span>Download Android APK (v{cleanVer})</span>
+                      <Download size={12} />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>

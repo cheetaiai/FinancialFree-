@@ -50,9 +50,9 @@ interface AuthContextType {
   unauthorizedDomainInfo: UnauthorizedDomainInfo | null;
   clearUnauthorizedDomainError: () => void;
   login: (email: string, pass: string) => Promise<boolean>;
-  fastTrackApprove: (email: string) => Promise<boolean>;
-  register: (data: { email: string; password: string; name?: string; role?: 'admin' | 'user'; adminKey?: string; autoApprove?: boolean }) => Promise<RegisterResponse>;
-  updateProfile: (data: { name?: string; phone?: string; avatar_url?: string }) => Promise<boolean>;
+  register: (data: { email: string; password: string; name?: string; role?: 'admin' | 'user'; adminKey?: string }) => Promise<RegisterResponse>;
+  updateProfile: (data: { name?: string; phone?: string; avatar_url?: string; upi_id?: string; mfa_enabled?: boolean }) => Promise<boolean>;
+  deleteOwnAccount: () => Promise<boolean>;
   sendPasswordReset: (email: string) => Promise<PasswordResetAnalysisResult>;
   sendEmailVerification: () => Promise<{ success: boolean; message: string; code?: string; verificationLink?: string; firebaseSent?: boolean }>;
   verifyEmail: (code: string) => Promise<boolean>;
@@ -225,34 +225,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const fastTrackApprove = async (email: string): Promise<boolean> => {
-    try {
-      setIsLoading(true);
-      setAuthStatusMessage('Fast-tracking approval & signing in...');
-      const res = await api.fastTrackApproval(email);
-      setStoredToken(res.token);
-      setCachedUser(res.user);
-      try {
-        sessionStorage.setItem('financialfree_session_unlocked', 'true');
-      } catch {}
-      setAuthStatusMessage('Access granted! Opening your dashboard...');
-      setIsRedirecting(true);
-      setUser(res.user);
-      showToast('Account approved successfully! Welcome to FinancialFree.', 'success');
-      return true;
-    } catch (err: any) {
-      showToast(err.message || 'Failed to fast-track account approval', 'error');
-      return false;
-    } finally {
-      setIsLoading(false);
-      setTimeout(() => {
-        setIsRedirecting(false);
-        setAuthStatusMessage(null);
-      }, 300);
-    }
-  };
-
-  const register = async (data: { email: string; password: string; name?: string; role?: 'admin' | 'user'; adminKey?: string; autoApprove?: boolean }): Promise<RegisterResponse> => {
+  const register = async (data: { email: string; password: string; name?: string; role?: 'admin' | 'user'; adminKey?: string }): Promise<RegisterResponse> => {
     try {
       setIsLoading(true);
       setAuthStatusMessage('Submitting registration...');
@@ -296,7 +269,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const updateProfile = async (data: { name?: string; phone?: string; avatar_url?: string }): Promise<boolean> => {
+  const updateProfile = async (data: { name?: string; phone?: string; avatar_url?: string; upi_id?: string; mfa_enabled?: boolean }): Promise<boolean> => {
     try {
       const res = await api.updateProfile(data);
       if (res.user) {
@@ -309,6 +282,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err: any) {
       showToast(err.message || 'Failed to update profile', 'error');
       return false;
+    }
+  };
+
+  const deleteOwnAccount = async (): Promise<boolean> => {
+    try {
+      setIsLoading(true);
+      await api.deleteOwnAccount();
+      if (auth) {
+        try {
+          if (auth.currentUser) {
+            await auth.currentUser.delete().catch(() => firebaseSignOut(auth!));
+          } else {
+            await firebaseSignOut(auth);
+          }
+        } catch {}
+      }
+      removeStoredToken();
+      setCachedUser(null);
+      setUser(null);
+      setFirebaseUser(null);
+      try {
+        sessionStorage.removeItem('financialfree_session_unlocked');
+      } catch {}
+      showToast('Your FinancialFree account has been permanently deleted.', 'info');
+      return true;
+    } catch (err: any) {
+      showToast(err.message || 'Could not delete account. Please sign in again and retry.', 'error');
+      return false;
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -586,9 +589,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         unauthorizedDomainInfo,
         clearUnauthorizedDomainError,
         login,
-        fastTrackApprove,
         register,
         updateProfile,
+        deleteOwnAccount,
         sendPasswordReset,
         sendEmailVerification,
         verifyEmail,

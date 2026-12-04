@@ -128,8 +128,8 @@ export const LogoutAnimationModal: React.FC<LogoutAnimationModalProps> = ({
               <ShieldCheck size={13} className="text-emerald-400" />
               <span>FinancialFree Vault Active</span>
             </div>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-blue-500/20 text-blue-300 border border-blue-500/40 backdrop-blur-md shadow-xs">
-              v6.4.4 Pro • 6.0 GB
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 backdrop-blur-md shadow-xs">
+              v6.5.0 Release
             </span>
           </div>
         </LiquidGlassCard>

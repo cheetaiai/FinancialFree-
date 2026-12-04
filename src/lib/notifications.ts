@@ -11,12 +11,15 @@ export interface AppNotificationPayload {
   title: string;
   body: string;
   tag?: string;
+  category?: string;
+  destinationScreen?: string;
   soundType?: NotificationSoundType;
   vibrate?: boolean;
 }
 
 export interface FinancialFreeAndroidBridge {
   showNotification?: (title: string, body: string) => boolean | void;
+  showCategorizedNotification?: (title: string, body: string, category: string, destinationScreen?: string) => boolean | void;
   isNotificationPermissionGranted?: () => boolean;
   isCameraPermissionGranted?: () => boolean;
   isMicrophonePermissionGranted?: () => boolean;
@@ -25,12 +28,79 @@ export interface FinancialFreeAndroidBridge {
   openAppSettings?: () => void;
   copyToClipboard?: (text: string) => boolean;
   getAppVersion?: () => string;
+  getNativeBuildInfo?: () => string;
+  shareContent?: (title: string, text: string, url: string) => boolean;
+  openUpiIntent?: (uri: string, preferredPackage?: string) => boolean;
+  checkForPlayUpdate?: () => void;
+  triggerPlayReview?: () => void;
+  setSystemBarsAppearance?: (isDark: boolean) => void;
+  getDevicePerformanceProfile?: () => string;
 }
 
 export function getAndroidBridge(): FinancialFreeAndroidBridge | null {
   if (typeof window === 'undefined') return null;
   const bridge = (window as any)?.FinancialFreeAndroid;
   return bridge && typeof bridge === 'object' ? (bridge as FinancialFreeAndroidBridge) : null;
+}
+
+export async function copyTextSafe(text: string): Promise<boolean> {
+  const bridge = getAndroidBridge();
+  if (bridge && typeof bridge.copyToClipboard === 'function') {
+    try {
+      if (bridge.copyToClipboard(text)) return true;
+    } catch {}
+  }
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function shareViaNativeSheet(params: {
+  title: string;
+  text: string;
+  url?: string;
+}): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
+  const bridge = getAndroidBridge();
+  const safeUrl = params.url || '';
+  if (bridge && typeof bridge.shareContent === 'function') {
+    try {
+      const ok = bridge.shareContent(params.title, params.text, safeUrl);
+      if (ok) return 'shared';
+    } catch {}
+  }
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({
+        title: params.title,
+        text: params.text,
+        ...(safeUrl ? { url: safeUrl } : {})
+      });
+      return 'shared';
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return 'cancelled';
+    }
+  }
+
+  const fallbackText = safeUrl ? `${params.text}\n${safeUrl}` : params.text;
+  const copied = await copyTextSafe(fallbackText);
+  return copied ? 'copied' : 'failed';
 }
 
 export function getNotificationPermission(): NotificationPermission | 'unsupported' {
@@ -101,6 +171,8 @@ export async function sendAppNotification(payload: AppNotificationPayload): Prom
     title,
     body,
     tag = `ff_${Date.now()}`,
+    category = 'alert',
+    destinationScreen,
     soundType = 'notification',
     vibrate = true
   } = payload;
@@ -127,7 +199,12 @@ export async function sendAppNotification(payload: AppNotificationPayload): Prom
   let nativeDelivered = false;
   try {
     const androidBridge = getAndroidBridge();
-    if (androidBridge && typeof androidBridge.showNotification === 'function') {
+    if (androidBridge && typeof androidBridge.showCategorizedNotification === 'function') {
+      const result = androidBridge.showCategorizedNotification(title, body, category, destinationScreen || '');
+      if (result === true) {
+        nativeDelivered = true;
+      }
+    } else if (androidBridge && typeof androidBridge.showNotification === 'function') {
       const result = androidBridge.showNotification(title, body);
       if (result === true || (result === undefined && (!androidBridge.isNotificationPermissionGranted || androidBridge.isNotificationPermissionGranted()))) {
         nativeDelivered = true;

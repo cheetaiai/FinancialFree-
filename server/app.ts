@@ -1,6 +1,7 @@
 import express, { Request, Response, NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { execSync } from 'child_process';
 import { db } from './db';
 import { firestoreRest, firebaseConfig } from './firestore';
@@ -17,10 +18,29 @@ import {
 const app = express();
 const apiRouter = express.Router();
 
+const RELEASE_VERSION = '6.5.0';
+const RELEASE_VERSION_CODE = 60500;
+
+// Serve Digital Asset Links for verified Android App Links on both dev and prod
+app.get('/.well-known/assetlinks.json', (req: Request, res: Response) => {
+  const candidates = [
+    path.resolve(process.cwd(), 'public', '.well-known', 'assetlinks.json'),
+    path.resolve(process.cwd(), 'dist', '.well-known', 'assetlinks.json')
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      return res.sendFile(p);
+    }
+  }
+  return res.status(404).json({ error: 'Digital asset links manifest not configured.' });
+});
+
 // CORS and Preflight
 app.use((req: Request, res: Response, next: NextFunction) => {
   res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
   if (req.method === 'OPTIONS') {
     return res.sendStatus(200);
@@ -30,6 +50,13 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+function extractOptionalUser(req: Request) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.split(' ')[1];
+  return db.verifyToken(token);
+}
 
 // Auth Middleware
 function requireAuth(req: Request, res: Response, next: NextFunction) {
@@ -63,13 +90,13 @@ function requireAdmin(req: Request, res: Response, next: NextFunction) {
 // Health & Root check
 apiRouter.get('/', (req: Request, res: Response, next: NextFunction) => {
   if (req.baseUrl === '/api' || req.originalUrl === '/api' || req.headers.accept?.includes('application/json')) {
-    return res.json({ status: 'ok', timestamp: new Date().toISOString(), app: 'FinancialFree', message: 'FinancialFree API is active and running' });
+    return res.json({ status: 'ok', version: RELEASE_VERSION, versionCode: RELEASE_VERSION_CODE, timestamp: new Date().toISOString(), app: 'FinancialFree', message: 'FinancialFree API is active and running' });
   }
   next();
 });
 
 apiRouter.get('/health', (req: Request, res: Response) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString(), app: 'FinancialFree' });
+  res.json({ status: 'ok', version: RELEASE_VERSION, versionCode: RELEASE_VERSION_CODE, timestamp: new Date().toISOString(), app: 'FinancialFree' });
 });
 
 // Download full Android Studio Project ZIP
@@ -85,17 +112,45 @@ apiRouter.get('/download-android-project', (req: Request, res: Response) => {
 });
 
 function resolveDistArtifact(extension: '.apk' | '.aab'): string | null {
-  const distDir = path.resolve(process.cwd(), 'apk', 'dist');
-  if (!fs.existsSync(distDir)) return null;
-  const preferred = extension === '.apk'
-    ? path.join(distDir, 'financial-free-v6.4.4-release.apk')
-    : path.join(distDir, 'financial-free-v6.4.4-release.aab');
-  if (fs.existsSync(preferred)) return preferred;
+  const searchDirs = [
+    path.resolve(process.cwd(), 'apk', 'dist'),
+    path.resolve(process.cwd(), 'apk')
+  ];
+  const preferredNames = extension === '.apk'
+    ? [`FinancialFree-v${RELEASE_VERSION}-release.apk`, `FinancialFree-v${RELEASE_VERSION}-debug.apk`]
+    : [`FinancialFree-v${RELEASE_VERSION}-release.aab`];
 
-  const files = fs.readdirSync(distDir).filter((f) => f.endsWith(extension));
-  if (files.length === 0) return null;
-  const releaseMatch = files.find((f) => f.includes('release')) || files[0];
-  return path.join(distDir, releaseMatch);
+  for (const dir of searchDirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const name of preferredNames) {
+      const candidate = path.join(dir, name);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(extension));
+    if (files.length > 0) {
+      const releaseMatch = files.find((f) => f.includes('release')) || files[0];
+      return path.join(dir, releaseMatch);
+    }
+  }
+  return null;
+}
+
+function getArtifactMetrics(filePath: string | null): { exists: boolean; filename?: string; sizeBytes: number; sizeMB: number; sizeFormatted: string; sha256?: string } {
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { exists: false, sizeBytes: 0, sizeMB: 0, sizeFormatted: 'Pending build' };
+  }
+  const stat = fs.statSync(filePath);
+  const hash = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+  const sizeMB = Number((stat.size / (1024 * 1024)).toFixed(2));
+  const sizeFormatted = stat.size >= 1024 * 1024 ? `${sizeMB.toFixed(2)} MB` : `${(stat.size / 1024).toFixed(1)} KB`;
+  return {
+    exists: true,
+    filename: path.basename(filePath),
+    sizeBytes: stat.size,
+    sizeMB,
+    sizeFormatted,
+    sha256: hash
+  };
 }
 
 // Download built signed Android APK
@@ -238,21 +293,31 @@ apiRouter.get('/auth/approval-status', (req: Request, res: Response) => {
   }
 });
 
-apiRouter.post('/auth/fast-track-approval', (req: Request, res: Response) => {
+apiRouter.get('/auth/admin-setup-status', (req: Request, res: Response) => {
+  try {
+    res.json(db.getAdminSetupStatus());
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to read admin setup status' });
+  }
+});
+
+apiRouter.post('/auth/fast-track-approval', requireAdmin, (req: Request, res: Response) => {
   try {
     const { email } = req.body;
     if (!email) {
       return res.status(400).json({ error: 'Email address is required' });
     }
+    const adminUser = (req as any).user;
     const result = db.fastTrackApprove(email);
+    db.recordAuditLog(adminUser.id, adminUser.email, 'FAST_TRACK_APPROVAL', 'user', result.user.id, `Approved ${email}`);
     res.json({
       success: true,
       token: result.token,
       user: result.user,
-      message: 'Account fast-track approved successfully! Logging in now.'
+      message: 'Account approved by administrator.'
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Failed to fast-track approval' });
+    res.status(400).json({ error: error.message || 'Failed to approve user' });
   }
 });
 
@@ -596,7 +661,8 @@ apiRouter.post('/auth/firebase-login', async (req: Request, res: Response) => {
     const authResult = db.loginWithFirebase({
       uid: fbUser.localId,
       email: fbUser.email || null,
-      displayName: fbUser.displayName || displayName || null
+      displayName: fbUser.displayName || displayName || null,
+      emailVerified: Boolean(fbUser.emailVerified)
     });
     res.json(authResult);
   } catch (error: any) {
@@ -606,6 +672,16 @@ apiRouter.post('/auth/firebase-login', async (req: Request, res: Response) => {
 
 apiRouter.get('/auth/me', requireAuth, (req: Request, res: Response) => {
   res.json({ user: (req as any).user });
+});
+
+apiRouter.delete('/auth/account', requireAuth, (req: Request, res: Response) => {
+  try {
+    const userId = (req as any).user.id;
+    const result = db.deleteOwnAccount(userId);
+    res.json(result);
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Failed to delete account' });
+  }
 });
 
 apiRouter.post('/auth/logout', requireAuth, (req: Request, res: Response) => {
@@ -866,7 +942,7 @@ apiRouter.post('/reports/send-weekly-email', requireAuth, async (req: Request, r
 <body>
   <div class="card">
     <div class="header">
-      <span class="badge">Weekly Audit • v6.4.5</span>
+      <span class="badge">Weekly Audit • v6.5.0</span>
       <h1 class="title">Weekly Spending & Income Report</h1>
       <p class="subtitle">Period: ${summary.startDate} to ${summary.endDate} (Week ${summary.weekNumber}) • Account: ${user?.name || user?.email || 'Authenticated User'}</p>
     </div>
@@ -924,7 +1000,7 @@ apiRouter.post('/reports/send-weekly-email', requireAuth, async (req: Request, r
       </div>
     </div>
     <div class="footer">
-      Generated automatically by FinancialFree Pro v6.4.5 • End-to-End Encrypted Financial Records
+      Generated automatically by FinancialFree v6.5.0 • Encrypted Financial Records
     </div>
   </div>
 </body>
@@ -1129,17 +1205,11 @@ apiRouter.post('/shopping/verify-bill', async (req: Request, res: Response) => {
   }
 });
 
-// ================= PUBLIC SHARE LINK ROUTES (GIVEN & TAKEN ONLY) =================
+// ================= PUBLIC SHARE LINK ROUTES (SANITIZED & EXPIRING) =================
 apiRouter.post('/share/create', (req: Request, res: Response) => {
   try {
-    const authHeader = req.headers.authorization;
-    let userId: string | undefined;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7);
-      const verified = db.verifyToken(token);
-      if (verified) userId = verified.id;
-    }
-    const result = db.createPublicShare({ ...req.body, userId });
+    const optionalUser = extractOptionalUser(req);
+    const result = db.createPublicShare({ ...req.body, userId: optionalUser?.id });
     res.status(201).json(result);
   } catch (error: any) {
     res.status(400).json({ error: error.message || 'Failed to create public share link' });
@@ -1147,8 +1217,6 @@ apiRouter.post('/share/create', (req: Request, res: Response) => {
 });
 
 apiRouter.get('/share/:shareId', async (req: Request, res: Response, next: NextFunction) => {
-  // If a browser is navigating to the share link in the address bar (Accept includes text/html),
-  // yield immediately to next() so Vite or expressStaticFallback serves index.html!
   const acceptHeader = req.headers.accept || '';
   if (!req.originalUrl.startsWith('/api') && (acceptHeader.includes('text/html') || !acceptHeader.includes('application/json'))) {
     return next();
@@ -1156,29 +1224,86 @@ apiRouter.get('/share/:shareId', async (req: Request, res: Response, next: NextF
 
   try {
     const { shareId } = req.params;
-    const queryP = req.query.p as string | undefined;
-    const queryN = req.query.n as string | undefined;
-
-    let shareData = db.getPublicShare(shareId, { p: queryP, n: queryN });
+    let shareData = db.getPublicShare(shareId);
     if (!shareData) {
-      // Query Firestore for immortal link persistence across cold starts
       const fbData = await firestoreRest.getDoc('public_shares', shareId);
       if (fbData) {
-        shareData = fbData as any;
-      }
-    }
-    if (!shareData && queryP) {
-      const fbPerson = await firestoreRest.getDoc('people', queryP);
-      if (fbPerson) {
-        shareData = db.getPublicShare(queryP);
+        const isExpired = Boolean(fbData.expiresAt && Date.now() > Date.parse(String(fbData.expiresAt)));
+        shareData = {
+          ...(fbData as any),
+          isExpired,
+          transactions: isExpired ? [] : (fbData.transactions || [])
+        };
       }
     }
     if (!shareData) {
-      return res.status(404).json({ error: 'Shared statement not found' });
+      return res.status(404).json({ error: 'Shared link not found or invalid.' });
+    }
+    if (shareData.isExpired) {
+      return res.status(410).json({ expired: true, error: 'This shared link has expired.', shareId: shareData.shareId, expiresAt: shareData.expiresAt });
     }
     res.json(shareData);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to retrieve shared statement' });
+  }
+});
+
+// ================= PAYMENT REQUESTS & SECURE UPI HANDOFF ROUTES =================
+apiRouter.get('/payment-requests', requireAuth, (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    const requests = db.getPaymentRequests(user.id, user.role);
+    res.json({ paymentRequests: requests });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to load payment requests' });
+  }
+});
+
+apiRouter.post('/payment-requests', requireAuth, (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    const created = db.createPaymentRequest(user, req.body || {});
+    res.status(201).json({ success: true, paymentRequest: created, shareUrl: created.share_url });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Failed to create payment request' });
+  }
+});
+
+apiRouter.get('/payment-requests/:ref', (req: Request, res: Response) => {
+  try {
+    const requester = extractOptionalUser(req);
+    const pr = db.getPaymentRequestByRef(req.params.ref, requester);
+    if (!pr) {
+      return res.status(404).json({ error: 'Payment request not found or invalid reference.' });
+    }
+    res.json({ paymentRequest: pr });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to load payment request' });
+  }
+});
+
+apiRouter.patch('/payment-requests/:ref/status', (req: Request, res: Response) => {
+  try {
+    const actor = extractOptionalUser(req);
+    const updated = db.updatePaymentRequestStatus(req.params.ref, actor, req.body || {});
+    res.json({ success: true, paymentRequest: updated });
+  } catch (error: any) {
+    const msg = error.message || 'Failed to update payment request';
+    res.status(msg.includes('Forbidden') ? 403 : 400).json({ error: msg });
+  }
+});
+
+apiRouter.post('/payment-requests/:ref/cancel', requireAuth, (req: Request, res: Response) => {
+  try {
+    const actor = (req as any).user;
+    const updated = db.updatePaymentRequestStatus(req.params.ref, actor, {
+      status: 'Cancelled',
+      statusNote: req.body?.reason || 'Cancelled by request owner'
+    });
+    res.json({ success: true, paymentRequest: updated });
+  } catch (error: any) {
+    const msg = error.message || 'Failed to cancel payment request';
+    res.status(msg.includes('Forbidden') ? 403 : 400).json({ error: msg });
   }
 });
 
@@ -1363,7 +1488,7 @@ apiRouter.post('/ai/chat', requireAuth, async (req: Request, res: Response) => {
   }
 });
 
-// ================= APP UPDATE & FILE ANALYSIS ROUTES =================
+// ================= APP UPDATE & REAL BINARY FILE ANALYSIS ROUTES =================
 function getAppUpdatePayload() {
   const distDir = path.resolve(process.cwd(), 'dist');
   const distAssetsDir = path.resolve(distDir, 'assets');
@@ -1378,6 +1503,8 @@ function getAppUpdatePayload() {
     status: 'analyzed';
   }> = [];
 
+  let bundleTotalBytes = 0;
+
   if (fs.existsSync(distAssetsDir)) {
     try {
       const assetEntries = fs.readdirSync(distAssetsDir);
@@ -1385,6 +1512,7 @@ function getAppUpdatePayload() {
         if (file.endsWith('.map')) continue;
         const filePath = path.join(distAssetsDir, file);
         const stat = fs.statSync(filePath);
+        bundleTotalBytes += stat.size;
         let category: 'core' | 'vendor' | 'styles' | 'pwa' | 'assets' = 'core';
         let description = 'App module';
 
@@ -1396,13 +1524,10 @@ function getAppUpdatePayload() {
           description = 'Financial Charts & Analytics Engine';
         } else if (file.startsWith('vendor-motion')) {
           category = 'vendor';
-          description = 'Liquid Glass 120 FPS Motion Engine';
+          description = 'Liquid Glass 60/120 FPS Motion Engine';
         } else if (file.startsWith('vendor-icons')) {
           category = 'vendor';
           description = 'Iconography & Visual Assets';
-        } else if (file.includes('html2canvas')) {
-          category = 'vendor';
-          description = 'Receipt Image & Statement Capture';
         } else if (file.endsWith('.css')) {
           category = 'styles';
           description = 'Tailwind CSS & Liquid Glass Design System';
@@ -1427,13 +1552,13 @@ function getAppUpdatePayload() {
     }
   }
 
-  // Include PWA Service Worker & manifest files
   if (fs.existsSync(distDir)) {
     const pwaFiles = ['sw.js', 'manifest.webmanifest', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'];
     for (const pf of pwaFiles) {
       const fullPath = path.join(distDir, pf);
       if (fs.existsSync(fullPath)) {
         const stat = fs.statSync(fullPath);
+        bundleTotalBytes += stat.size;
         analyzedFiles.push({
           name: pf,
           path: `/${pf}`,
@@ -1447,70 +1572,62 @@ function getAppUpdatePayload() {
     }
   }
 
-  // Fallback defaults if dist hasn't run yet
-  if (analyzedFiles.length === 0) {
-    analyzedFiles = [
-      { name: 'index-app.js', path: '/assets/index.js', category: 'core', sizeBytes: 1450000, sizeFormatted: '1.38 MB', description: 'Application Core Logic & Database Routing', status: 'analyzed' },
-      { name: 'vendor-pdf.js', path: '/assets/vendor-pdf.js', category: 'vendor', sizeBytes: 423000, sizeFormatted: '413.0 KB', description: 'PDF Statement & Invoice Exporter', status: 'analyzed' },
-      { name: 'vendor-charts.js', path: '/assets/vendor-charts.js', category: 'vendor', sizeBytes: 404000, sizeFormatted: '395.0 KB', description: 'Financial Charts & Analytics Engine', status: 'analyzed' },
-      { name: 'html2canvas.esm.js', path: '/assets/html2canvas.js', category: 'vendor', sizeBytes: 202000, sizeFormatted: '198.0 KB', description: 'Receipt Image & Statement Capture', status: 'analyzed' },
-      { name: 'index.css', path: '/assets/index.css', category: 'styles', sizeBytes: 145000, sizeFormatted: '142.0 KB', description: 'Tailwind CSS & Liquid Glass Design System', status: 'analyzed' },
-      { name: 'vendor-motion.js', path: '/assets/vendor-motion.js', category: 'vendor', sizeBytes: 97000, sizeFormatted: '95.0 KB', description: 'Liquid Glass 120 FPS Motion Engine', status: 'analyzed' },
-      { name: 'vendor-icons.js', path: '/assets/vendor-icons.js', category: 'vendor', sizeBytes: 55000, sizeFormatted: '54.0 KB', description: 'Iconography & Visual Assets', status: 'analyzed' },
-      { name: 'sw.js', path: '/sw.js', category: 'pwa', sizeBytes: 18000, sizeFormatted: '17.6 KB', description: 'PWA Service Worker & Cache Manager', status: 'analyzed' },
-      { name: 'pwa-assets.png', path: '/pwa-512x512.png', category: 'assets', sizeBytes: 98000, sizeFormatted: '95.7 KB', description: 'High-Resolution Mobile Graphics', status: 'analyzed' }
-    ];
-  }
-
-  const totalBytes = 6144000000; // 6.0 GB
-  const totalSizeMB = 6144;
+  const apkMetrics = getArtifactMetrics(resolveDistArtifact('.apk'));
+  const aabMetrics = getArtifactMetrics(resolveDistArtifact('.aab'));
+  const totalBytes = apkMetrics.exists ? apkMetrics.sizeBytes : bundleTotalBytes;
+  const totalSizeMB = totalBytes > 0 ? Number((totalBytes / (1024 * 1024)).toFixed(2)) : 0;
+  const totalSizeFormatted = apkMetrics.exists
+    ? apkMetrics.sizeFormatted
+    : totalBytes > 0
+      ? (totalBytes >= 1024 * 1024 ? `${totalSizeMB.toFixed(2)} MB` : `${(totalBytes / 1024).toFixed(1)} KB`)
+      : 'Web Bundle Ready';
 
   return {
-    currentVersion: 'v.6.4.3',
-    latestVersion: 'v.6.4.4',
-    releaseDate: '2026-12-01',
-    releaseTitle: 'Financial Free Enterprise v.6.4.4 (6.0 GB) — Online + Bundled Cache & Memory Engine, Clean Splash Branding & Signed APK/AAB',
+    currentVersion: '6.4.4',
+    latestVersion: RELEASE_VERSION,
+    versionCode: RELEASE_VERSION_CODE,
+    releaseDate: '2026-12-03',
+    releaseTitle: `FinancialFree ${RELEASE_VERSION} — Verified App Links, Tracked Payment Requests, Native UPI Chooser & Hardened Security`,
     isAvailable: true,
     totalBytes,
     totalSizeMB,
-    totalSizeFormatted: '6.0 GB',
+    totalSizeFormatted,
+    apkSha256: apkMetrics.sha256,
+    apkDownloadUrl: '/api/download-apk',
+    aabSizeBytes: aabMetrics.sizeBytes,
+    aabSizeFormatted: aabMetrics.sizeFormatted,
+    aabDownloadUrl: '/api/download-aab',
     fileCount: analyzedFiles.length,
     files: analyzedFiles,
     advantages: [
       {
-        title: 'Online Network + Bundled Disk/Memory Cache',
-        desc: 'Hybrid WebViewAssetLoader offline bundle paired with native Android LruCache, Cache Storage manager, and live network ping.'
+        title: 'Verified Multi-Domain Android App Links',
+        desc: 'Native Digital Asset Links across Vercel, Cloud Run, and custom domains with post-login deep-link restoration.'
       },
       {
-        title: 'Clean Logo + Animated Financial Free Launch',
-        desc: 'Updated splash animation displaying the Financial Free emblem and kinetic wordmark cleanly.'
+        title: 'Tracked Payment Requests & Safe UPI Handoff',
+        desc: 'Pre-handoff recipient & UPI ID confirmation, native chooser, lifecycle statuses, and explicit Unverified/Cancelled tracking.'
       },
       {
-        title: 'Native Permissions & Notification Bridge',
-        desc: 'Direct Android Camera, Microphone, Notification, Clipboard, and Media Storage checks with 1-tap App Settings recovery.'
+        title: 'Android SplashScreen API + Local-First Startup',
+        desc: 'Zero-flicker native splash transition, instant cached dashboard hydration, and background Firebase synchronization.'
       },
       {
-        title: '6.0 GB Ultra Turbo Engine',
-        desc: 'Expanded 6.0 GB high-throughput persistent data buffer with zero latency memory architecture and instant atomic writes.'
-      },
-      {
-        title: 'Financial Free v6.4.4 APK & AAB Packages',
-        desc: 'Updated Financial Free v6.4.4 (Build 60404) release APK & AAB binaries with offline assets and APK update notifications.'
+        title: 'Dual Play In-App Updates + Signed APK Fallback',
+        desc: 'One-time-per-release acknowledgment badge (`financialfree-6.5.0`) with SHA-256 verified binary download.'
       }
     ],
     releaseNotes: [
-      'Official v.6.4.4 Release: Renamed APK & AAB builds to Financial Free with bundled offline web cache & WebViewAssetLoader.',
-      'Splash Upgrade: Removed Secure F shield crest; displays clean Financial Free logo and wordmark animation.',
-      'Online + Cache + Memory Engine: Live network latency monitor, Web & Android cache management, and LruCache memory stats.',
-      '4GB/6GB RAM Optimization: GPU-composited card entrance physics with automatic low-RAM shader throttling.'
+      'Official v6.5.0 Release (Build 60500): Repaired share links, Android App Links, tracked payment requests, and native UPI chooser.',
+      'Security Hardening: Removed hardcoded fallback passwords, locked down Firestore rules, and enforced RBAC/admin audit logging.',
+      'Liquid-Glass UI Refinement: Light-green active indicators, adaptive status/navigation bars, edge-to-edge layout, and low-RAM effect throttling.'
     ]
   };
 }
 
 apiRouter.get('/app-update/info', (req: Request, res: Response) => {
   try {
-    const payload = getAppUpdatePayload();
-    res.json(payload);
+    res.json(getAppUpdatePayload());
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to inspect app update status' });
   }
@@ -1519,10 +1636,7 @@ apiRouter.get('/app-update/info', (req: Request, res: Response) => {
 apiRouter.get('/app-update/analyze', (req: Request, res: Response) => {
   try {
     const payload = getAppUpdatePayload();
-    res.json({
-      analyzedAt: new Date().toISOString(),
-      ...payload
-    });
+    res.json({ analyzedAt: new Date().toISOString(), ...payload });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to analyze app update files' });
   }
@@ -1532,7 +1646,9 @@ apiRouter.post('/app-update/acknowledge', (req: Request, res: Response) => {
   try {
     res.json({
       success: true,
-      message: 'App version v.6.4.4 acknowledged as installed.',
+      version: RELEASE_VERSION,
+      versionCode: RELEASE_VERSION_CODE,
+      message: `App version ${RELEASE_VERSION} acknowledged as installed.`,
       timestamp: new Date().toISOString()
     });
   } catch (error: any) {
@@ -1540,50 +1656,44 @@ apiRouter.post('/app-update/acknowledge', (req: Request, res: Response) => {
   }
 });
 
-// Offline Software Update Bundle (pre-cached locally for offline completion + Android APK distribution)
 apiRouter.get('/app-update/offline-bundle', (req: Request, res: Response) => {
   try {
     const info = getAppUpdatePayload();
     res.json({
-      version: info.latestVersion || 'v.6.4.4',
-      buildCode: 60404,
+      version: RELEASE_VERSION,
+      buildCode: RELEASE_VERSION_CODE,
       cachedAt: new Date().toISOString(),
       offlineReady: true,
       totalSizeMB: info.totalSizeMB,
       totalSizeFormatted: info.totalSizeFormatted,
+      apkSha256: info.apkSha256,
       apkDownloadUrl: '/api/download-apk',
       aabDownloadUrl: '/api/download-aab',
       projectZipUrl: '/api/download-android-project',
       unlockedFeatures: [
         {
-          id: 'os-liquid-glass-nav',
-          title: 'OS-Style Real Liquid-Glass Navigation',
-          description: '120 FPS specular frosted navigation bars, floating capsule switcher, and thumb-zone Android dock.',
-          badge: 'v.6.4.4 UI'
+          id: 'verified-app-links',
+          title: 'Verified Android App Links & Expiring Shares',
+          description: 'Opens FinancialFree directly into shared ledgers, payment requests, invitations, and notifications.',
+          badge: 'v6.5.0 Links'
         },
         {
-          id: 'funny-audio-fx',
-          title: 'Custom Funny Payment FX (Faaah & Duck Toy)',
-          description: 'Faaah sound when lending money out and Duck Toy sound when recovering money back.',
-          badge: 'Audio FX'
+          id: 'payment-requests-upi',
+          title: 'Payment Requests & Native UPI Confirmation',
+          description: 'Unique FFPR references, configurable VPA, pre-handoff review, and honest status tracking.',
+          badge: 'Payments'
         },
         {
-          id: 'skeleton-loading',
-          title: 'Liquid Shimmer Skeleton Loaders',
-          description: 'Fluid shimmer placeholders during app updates, balance changes, and Gemini Vision scans.',
-          badge: 'Smooth UX'
+          id: 'liquid-glass-green',
+          title: 'Liquid-Glass UI with Emerald Active Indicators',
+          description: 'Edge-to-edge layout, Android ripple feedback, adaptive system bars, and low-RAM glass throttling.',
+          badge: 'v6.5.0 UI'
         },
         {
-          id: 'admin-push-hub',
-          title: 'Admin Notification Broadcast Hub',
-          description: 'Send real in-app and OS alerts with custom chimes or Android APK update links directly to users.',
-          badge: 'Admin Live'
-        },
-        {
-          id: 'ai-mrp-batch-pro',
-          title: 'AI Back-Label & MRP Pro Auto-Scanner',
-          description: '1-Tap Product Packaging & MRP extraction synced automatically to Cloud Firestore & Phone Vault.',
-          badge: 'Gemini Vision'
+          id: 'admin-ops-center',
+          title: 'Admin Operations, Audit & Categorized Push',
+          description: 'Metrics overview, audit trail, crash/support triage, and scheduled deep-linked notifications.',
+          badge: 'Admin Ops'
         }
       ],
       releaseNotes: info.releaseNotes,
@@ -1604,11 +1714,106 @@ apiRouter.get('/app-update/offline-bundle', (req: Request, res: Response) => {
   }
 });
 
+// ================= ADMIN OPERATIONS, AUDIT, CRASH & SUPPORT ROUTES =================
+apiRouter.get('/admin/overview', requireAdmin, (req: Request, res: Response) => {
+  try {
+    res.json(db.getAdminOverview());
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to load admin overview' });
+  }
+});
+
+apiRouter.get('/admin/audit-logs', requireAdmin, (req: Request, res: Response) => {
+  try {
+    res.json({ logs: db.getAuditLogs() });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to load audit logs' });
+  }
+});
+
+apiRouter.post('/crash-reports', (req: Request, res: Response) => {
+  try {
+    const optionalUser = extractOptionalUser(req);
+    const report = db.createCrashReport(req.body || {}, optionalUser?.id);
+    res.status(201).json({ success: true, report });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Failed to record crash report' });
+  }
+});
+
+apiRouter.get('/admin/crash-reports', requireAdmin, (req: Request, res: Response) => {
+  try {
+    res.json({ reports: db.getCrashReports() });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to fetch crash reports' });
+  }
+});
+
+apiRouter.patch('/admin/crash-reports/:id', requireAdmin, (req: Request, res: Response) => {
+  try {
+    const actor = (req as any).user;
+    const status = req.body?.status;
+    if (!['open', 'investigating', 'resolved'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid crash status' });
+    }
+    const updated = db.updateCrashReportStatus(req.params.id, status, actor);
+    res.json({ success: true, report: updated });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Failed to update crash report' });
+  }
+});
+
+apiRouter.get('/support/tickets', requireAuth, (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    res.json({ tickets: db.getSupportTickets(user) });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to load support tickets' });
+  }
+});
+
+apiRouter.post('/support/tickets', requireAuth, (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    if (!req.body?.subject || !req.body?.message) {
+      return res.status(400).json({ error: 'Subject and description are required.' });
+    }
+    const ticket = db.createSupportTicket(user, req.body);
+    res.status(201).json({ success: true, ticket });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Failed to create support ticket' });
+  }
+});
+
+apiRouter.patch('/admin/tickets/:id', requireAdmin, (req: Request, res: Response) => {
+  try {
+    const actor = (req as any).user;
+    const updated = db.updateSupportTicket(req.params.id, actor, req.body || {});
+    res.json({ success: true, ticket: updated });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Failed to update support ticket' });
+  }
+});
+
 // ================= ADMIN BROADCAST & USER NOTIFICATION ROUTES =================
 apiRouter.post('/admin/notifications', requireAdmin, (req: Request, res: Response) => {
   try {
     const adminUser = (req as any).user;
-    const { title, body, targetUserId, soundType, priority, includeApkUpdate } = req.body || {};
+    const {
+      title,
+      body,
+      category,
+      targetUserId,
+      soundType,
+      priority,
+      includeApkUpdate,
+      imageUrl,
+      destinationScreen,
+      scheduledAt,
+      expiresAt,
+      isDraft,
+      lockScreenSensitive
+    } = req.body || {};
 
     if (!title || typeof title !== 'string' || title.trim().length < 2) {
       return res.status(400).json({ error: 'Notification title is required (minimum 2 characters).' });
@@ -1625,11 +1830,18 @@ apiRouter.post('/admin/notifications', requireAdmin, (req: Request, res: Respons
     const notification = db.createAdminNotification({
       title,
       body,
+      category,
       targetUserId: safeTarget,
       soundType: safeSound,
       priority: safePriority,
       includeApkUpdate: Boolean(includeApkUpdate),
       apkDownloadUrl: '/api/download-apk',
+      imageUrl,
+      destinationScreen,
+      scheduledAt,
+      expiresAt,
+      isDraft: Boolean(isDraft),
+      lockScreenSensitive: Boolean(lockScreenSensitive),
       senderName: adminUser?.name || adminUser?.email || 'FinancialFree Admin',
       senderId: adminUser?.id
     });
@@ -1643,7 +1855,7 @@ apiRouter.post('/admin/notifications', requireAdmin, (req: Request, res: Respons
 apiRouter.get('/notifications', requireAuth, async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
-    const notifications = await db.getNotificationsForUser(user.id);
+    const notifications = await db.getNotificationsForUser(user.id, user.role === 'admin');
     res.json({ notifications });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch notifications' });

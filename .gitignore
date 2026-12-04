@@ -12,3 +12,6 @@ scripts/keystore/
 /apk/.gradle/
 /apk/app/build/
 .github/workflows/
+*.jks
+*.keystore
+

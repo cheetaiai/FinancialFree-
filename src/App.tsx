@@ -1,4 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy, useCallback } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Loader2, Sparkles } from 'lucide-react';
+import { Person, Transaction, TransactionType } from './types';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
@@ -15,13 +18,14 @@ import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { PeoplePage } from './pages/PeoplePage';
 import { TransactionsPage } from './pages/TransactionsPage';
-import { MonthlySummaryPage } from './pages/MonthlySummaryPage';
-import { YearlySummaryPage } from './pages/YearlySummaryPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { RemindersPage } from './pages/RemindersPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { ShoppingGroceriesPage } from './pages/ShoppingGroceriesPage';
 import { PublicLedgerSharePage } from './pages/PublicLedgerSharePage';
+
+const MonthlySummaryPage = lazy(() => import('./pages/MonthlySummaryPage').then(m => ({ default: m.MonthlySummaryPage })));
+const YearlySummaryPage = lazy(() => import('./pages/YearlySummaryPage').then(m => ({ default: m.YearlySummaryPage })));
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then(m => ({ default: m.ReportsPage })));
+const RemindersPage = lazy(() => import('./pages/RemindersPage').then(m => ({ default: m.RemindersPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
+const ShoppingGroceriesPage = lazy(() => import('./pages/ShoppingGroceriesPage').then(m => ({ default: m.ShoppingGroceriesPage })));
 import { Navbar } from './components/layout/Navbar';
 import { MobileTopSectionBar } from './components/layout/MobileTopSectionBar';
 import { BottomNavigation, TabType } from './components/layout/BottomNavigation';
@@ -41,9 +45,91 @@ import { AppSplashScreen } from './components/common/AppSplashScreen';
 import { NotificationCenterDrawer, useAdminNotificationsSync } from './components/notifications/NotificationCenterDrawer';
 import { MobileAppShowcaseModal } from './components/mobile/MobileAppShowcaseModal';
 import { QrScannerModal } from './components/qr/QrScannerModal';
-import { Person, Transaction, TransactionType } from './types';
-import { motion, AnimatePresence } from 'motion/react';
-import { Loader2, Sparkles } from 'lucide-react';
+import { ShareSheetModal } from './components/ui/ShareSheetModal';
+import { getShareOrigin } from './lib/api';
+
+const PENDING_DEEP_LINK_KEY = 'ff_pending_deep_link';
+
+function parseIncomingRoute(rawUrl: string): {
+  kind: 'share' | 'pay' | 'tab' | 'notifications' | 'invite' | 'return_action' | null;
+  value?: string;
+  personId?: string;
+  amount?: string;
+  notes?: string;
+} {
+  try {
+    let normalized = rawUrl.trim();
+    if (!normalized) return { kind: null };
+    if (normalized.startsWith('financialfree://')) {
+      normalized = 'https://financialfree.vercel.app/' + normalized.replace(/^financialfree:\/\//, '').replace(/^\/+/, '');
+    } else if (normalized.startsWith('/')) {
+      normalized = 'https://financialfree.vercel.app' + normalized;
+    }
+
+    const parsed = new URL(normalized);
+    const params = parsed.searchParams;
+    const path = parsed.pathname.toLowerCase();
+
+    const fromQueryShare = params.get('share') || params.get('s');
+    if (fromQueryShare) return { kind: 'share', value: fromQueryShare.trim() };
+
+    const fromQueryPay = params.get('pay') || params.get('ref');
+    if (fromQueryPay) return { kind: 'pay', value: fromQueryPay.trim() };
+
+    if (params.get('action') === 'return') {
+      return {
+        kind: 'return_action',
+        personId: params.get('personId') || undefined,
+        amount: params.get('amount') || undefined,
+        notes: params.get('notes') || undefined
+      };
+    }
+
+    if (path.startsWith('/share/') || path.startsWith('/shared/')) {
+      const id = parsed.pathname.replace(/^\/(share|shared)\//i, '').split('/')[0]?.trim();
+      if (id) return { kind: 'share', value: id };
+    }
+
+    if (path.startsWith('/pay/') || path.startsWith('/request/')) {
+      const ref = parsed.pathname.replace(/^\/(pay|request)\//i, '').split('/')[0]?.trim();
+      if (ref) return { kind: 'pay', value: ref };
+    }
+
+    if (path.startsWith('/tx/') || path.startsWith('/transactions')) {
+      return { kind: 'tab', value: 'transactions' };
+    }
+    if (path.startsWith('/records/') || path.startsWith('/people')) {
+      const pid = parsed.pathname.replace(/^\/(records|people)\/?/i, '').split('/')[0]?.trim();
+      return { kind: 'tab', value: 'people', personId: pid || undefined };
+    }
+    if (path.startsWith('/reminders')) return { kind: 'tab', value: 'reminders' };
+    if (path.startsWith('/account') || path.startsWith('/settings')) return { kind: 'tab', value: 'settings' };
+    if (path.startsWith('/shopping')) return { kind: 'tab', value: 'shopping' };
+    if (path.startsWith('/reports')) return { kind: 'tab', value: 'reports' };
+    if (path.startsWith('/notifications')) return { kind: 'notifications' };
+    if (path.startsWith('/invite')) return { kind: 'invite' };
+
+    const hash = parsed.hash || '';
+    if (hash.includes('/share/')) {
+      const id = hash.split('/share/')[1]?.split('?')[0]?.split('/')[0]?.trim();
+      if (id) return { kind: 'share', value: id };
+    }
+    if (hash.includes('/pay/')) {
+      const ref = hash.split('/pay/')[1]?.split('?')[0]?.split('/')[0]?.trim();
+      if (ref) return { kind: 'pay', value: ref };
+    }
+
+    const segment = parsed.pathname.replace(/^\//, '').split('/')[0]?.trim();
+    if (
+      segment &&
+      /^[a-z0-9_-]{8,36}$/i.test(segment) &&
+      !['login', 'register', 'dashboard', 'settings', 'reports', 'people', 'transactions', 'shopping', 'api', 'assets', '404', 'offline', 'invite', 'account', 'notifications'].includes(segment.toLowerCase())
+    ) {
+      return { kind: 'share', value: segment };
+    }
+  } catch {}
+  return { kind: null };
+}
 
 const MainApp: React.FC = () => {
   const { isAuthenticated, isLoading, logout, verifyEmailByLink } = useAuth();
@@ -73,43 +159,15 @@ const MainApp: React.FC = () => {
   } = useAdminNotificationsSync();
   const [isNotifDrawerOpen, setIsNotifDrawerOpen] = useState(false);
   const [isAndroidShowcaseOpen, setIsAndroidShowcaseOpen] = useState(false);
+  const [isInviteShareOpen, setIsInviteShareOpen] = useState(false);
 
-  // Public Share Statement ID detection (e.g. /share/0855hn57jh or ?share=0855hn57jh or #/share/0855hn57jh)
-  const [publicShareId, setPublicShareId] = useState<string | null>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const fromQuery = params.get('share') || params.get('s');
-      if (fromQuery) return fromQuery.trim();
-
-      const path = window.location.pathname;
-      if (path.startsWith('/share/')) {
-        const id = path.replace('/share/', '').split('/')[0].split('?')[0].trim();
-        if (id) return id;
-      }
-      if (path.startsWith('/shared/')) {
-        const id = path.replace('/shared/', '').split('/')[0].split('?')[0].trim();
-        if (id) return id;
-      }
-
-      const hash = window.location.hash;
-      if (hash && hash.includes('/share/')) {
-        const id = hash.split('/share/')[1]?.split('?')[0]?.split('/')[0]?.trim();
-        if (id) return id;
-      }
-
-      const segment = path.replace(/^\//, '').split('/')[0].split('?')[0].trim();
-      if (
-        segment &&
-        /^[a-z0-9_-]{8,36}$/i.test(segment) &&
-        !['login', 'register', 'dashboard', 'settings', 'reports', 'people', 'transactions', 'shopping', 'api', 'assets', '404', 'offline'].includes(
-          segment.toLowerCase()
-        )
-      ) {
-        return segment;
-      }
-    } catch {}
-    return null;
-  });
+  const initialParsed = typeof window !== 'undefined' ? parseIncomingRoute(window.location.href) : { kind: null };
+  const [publicShareId, setPublicShareId] = useState<string | null>(
+    initialParsed.kind === 'share' ? (initialParsed.value || null) : null
+  );
+  const [paymentRequestRef, setPaymentRequestRef] = useState<string | null>(
+    initialParsed.kind === 'pay' ? (initialParsed.value || null) : null
+  );
 
   // 404 / Connection Interrupted (Internet Loss) view state
   const [show404Page, setShow404Page] = useState<boolean>(() => {
@@ -228,34 +286,99 @@ const MainApp: React.FC = () => {
     }
   }, [verifyEmailByLink]);
 
-  // Deep-Link Return Request Listener (?action=return&personId=...&amount=...)
+  const applyDeepLink = useCallback((rawUrl: string) => {
+    const parsed = parseIncomingRoute(rawUrl);
+    if (!parsed.kind) return;
+
+    if (parsed.kind === 'share' && parsed.value) {
+      setPaymentRequestRef(null);
+      setPublicShareId(parsed.value);
+      return;
+    }
+    if (parsed.kind === 'pay' && parsed.value) {
+      setPublicShareId(null);
+      setPaymentRequestRef(parsed.value);
+      return;
+    }
+
+    // Protected routes require authenticated session — preserve intended destination if signed out
+    if (!isAuthenticated) {
+      try {
+        sessionStorage.setItem(PENDING_DEEP_LINK_KEY, rawUrl);
+      } catch {}
+      return;
+    }
+
+    setPublicShareId(null);
+    setPaymentRequestRef(null);
+
+    if (parsed.kind === 'tab' && parsed.value) {
+      setCurrentTab(parsed.value as TabType);
+      setSelectedPersonId(parsed.personId || null);
+    } else if (parsed.kind === 'notifications') {
+      setIsNotifDrawerOpen(true);
+    } else if (parsed.kind === 'invite') {
+      setIsInviteShareOpen(true);
+    } else if (parsed.kind === 'return_action') {
+      setTxModalType('returned');
+      setTxModalPersonId(parsed.personId);
+      setTxModalInitialAmount(parsed.amount);
+      setTxModalInitialNotes(parsed.notes);
+      setEditTx(null);
+      setIsTxModalOpen(true);
+    }
+  }, [isAuthenticated]);
+
+  // Capture initial protected deep link + listen for native Android App Links (onCreate/onNewIntent)
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const currentParsed = parseIncomingRoute(window.location.href);
+      if (
+        currentParsed.kind &&
+        currentParsed.kind !== 'share' &&
+        currentParsed.kind !== 'pay'
+      ) {
+        if (!isAuthenticated) {
+          try {
+            sessionStorage.setItem(PENDING_DEEP_LINK_KEY, window.location.href);
+          } catch {}
+        } else {
+          applyDeepLink(window.location.href);
+          window.history.replaceState({}, document.title, '/');
+        }
+      }
+    }
+
+    const handleNativeDeepLink = (e: Event) => {
+      const url = (e as CustomEvent)?.detail?.url;
+      if (typeof url === 'string' && url) {
+        applyDeepLink(url);
+      }
+    };
+
+    window.addEventListener('financialfree_deep_link', handleNativeDeepLink as EventListener);
+    return () => window.removeEventListener('financialfree_deep_link', handleNativeDeepLink as EventListener);
+  }, [isAuthenticated, applyDeepLink]);
+
+  // Restore pending deep link immediately after successful login
   useEffect(() => {
     if (!isAuthenticated) return;
     try {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('action') === 'return') {
-        const pId = params.get('personId') || undefined;
-        const amt = params.get('amount') || undefined;
-        const nts = params.get('notes') || undefined;
-        setTxModalType('returned');
-        setTxModalPersonId(pId);
-        setTxModalInitialAmount(amt);
-        setTxModalInitialNotes(nts);
-        setEditTx(null);
-        setIsTxModalOpen(true);
-
-        // Clean URL parameters without reloading
-        window.history.replaceState({}, document.title, window.location.pathname);
+      const pendingUrl = sessionStorage.getItem(PENDING_DEEP_LINK_KEY);
+      if (pendingUrl) {
+        sessionStorage.removeItem(PENDING_DEEP_LINK_KEY);
+        applyDeepLink(pendingUrl);
+        if (window.location.pathname !== '/') {
+          window.history.replaceState({}, document.title, '/');
+        }
       }
-    } catch (e) {
-      console.warn('Failed to parse deep link params:', e);
-    }
-  }, [isAuthenticated]);
+    } catch {}
+  }, [isAuthenticated, applyDeepLink]);
 
   if (isLoading) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-3">
-        <Loader2 className="animate-spin text-blue-500" size={32} />
+        <Loader2 className="animate-spin text-emerald-500" size={32} />
         <span className="text-sm font-medium text-slate-500">Loading FinancialFree...</span>
       </div>
     );
@@ -276,12 +399,14 @@ const MainApp: React.FC = () => {
     );
   }
 
-  if (publicShareId) {
+  if (publicShareId || paymentRequestRef) {
     return (
       <PublicLedgerSharePage
-        shareId={publicShareId}
+        shareId={publicShareId || undefined}
+        paymentRequestRef={paymentRequestRef || undefined}
         onBackToApp={() => {
           setPublicShareId(null);
+          setPaymentRequestRef(null);
           window.history.pushState({}, '', '/');
         }}
       />
@@ -392,61 +517,70 @@ const MainApp: React.FC = () => {
               exit={{ opacity: 0, y: -8, scale: 0.992 }}
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
             >
-              {currentTab === 'dashboard' && (
-                <DashboardPage
-                  onNavigateToPeople={() => setCurrentTab('people')}
-                  onNavigateToTransactions={() => setCurrentTab('transactions')}
-                  onNavigateToShopping={() => setCurrentTab('shopping')}
-                  onOpenGiveModal={handleOpenGiveModal}
-                  onOpenReturnModal={handleOpenReturnModal}
-                  onOpenAddPersonModal={() => handleOpenAddPerson()}
-                  onOpenReminderModal={handleOpenReminder}
-                  onOpenAiDrawer={() => setIsAiDrawerOpen(true)}
-                />
-              )}
+              <Suspense
+                fallback={
+                  <div className="p-8 rounded-3xl liquid-glass-primary border border-slate-200/60 dark:border-white/10 flex items-center justify-center gap-3">
+                    <Loader2 className="animate-spin text-emerald-500" size={22} />
+                    <span className="text-xs font-semibold text-slate-500">Loading view...</span>
+                  </div>
+                }
+              >
+                {currentTab === 'dashboard' && (
+                  <DashboardPage
+                    onNavigateToPeople={() => setCurrentTab('people')}
+                    onNavigateToTransactions={() => setCurrentTab('transactions')}
+                    onNavigateToShopping={() => setCurrentTab('shopping')}
+                    onOpenGiveModal={handleOpenGiveModal}
+                    onOpenReturnModal={handleOpenReturnModal}
+                    onOpenAddPersonModal={() => handleOpenAddPerson()}
+                    onOpenReminderModal={handleOpenReminder}
+                    onOpenAiDrawer={() => setIsAiDrawerOpen(true)}
+                  />
+                )}
 
-              {currentTab === 'people' && (
-                <PeoplePage
-                  selectedPersonId={selectedPersonId}
-                  onClearSelectedPerson={() => setSelectedPersonId(null)}
-                  onOpenGiveModal={handleOpenGiveModal}
-                  onOpenReturnModal={handleOpenReturnModal}
-                  onOpenAddPersonModal={handleOpenAddPerson}
-                  onOpenReminderModal={handleOpenReminder}
-                  onOpenAiDrawer={() => setIsAiDrawerOpen(true)}
-                  onOpenScanQrModal={() => setIsQrScannerOpen(true)}
-                />
-              )}
+                {currentTab === 'people' && (
+                  <PeoplePage
+                    selectedPersonId={selectedPersonId}
+                    onClearSelectedPerson={() => setSelectedPersonId(null)}
+                    onOpenGiveModal={handleOpenGiveModal}
+                    onOpenReturnModal={handleOpenReturnModal}
+                    onOpenAddPersonModal={handleOpenAddPerson}
+                    onOpenReminderModal={handleOpenReminder}
+                    onOpenAiDrawer={() => setIsAiDrawerOpen(true)}
+                    onOpenScanQrModal={() => setIsQrScannerOpen(true)}
+                  />
+                )}
 
-              {currentTab === 'transactions' && (
-                <TransactionsPage
-                  onOpenGiveModal={() => handleOpenGiveModal()}
-                  onOpenReturnModal={() => handleOpenReturnModal()}
-                  onEditTransaction={handleEditTransaction}
-                />
-              )}
+                {currentTab === 'transactions' && (
+                  <TransactionsPage
+                    onOpenGiveModal={() => handleOpenGiveModal()}
+                    onOpenReturnModal={() => handleOpenReturnModal()}
+                    onEditTransaction={handleEditTransaction}
+                  />
+                )}
 
-              {currentTab === 'shopping' && <ShoppingGroceriesPage />}
+                {currentTab === 'shopping' && <ShoppingGroceriesPage />}
 
-              {currentTab === 'monthly' && <MonthlySummaryPage />}
+                {currentTab === 'monthly' && <MonthlySummaryPage />}
 
-              {currentTab === 'yearly' && <YearlySummaryPage />}
+                {currentTab === 'yearly' && <YearlySummaryPage />}
 
-              {currentTab === 'reports' && <ReportsPage />}
+                {currentTab === 'reports' && <ReportsPage />}
 
-              {currentTab === 'reminders' && (
-                <RemindersPage onOpenReminderModal={() => handleOpenReminder()} />
-              )}
+                {currentTab === 'reminders' && (
+                  <RemindersPage onOpenReminderModal={() => handleOpenReminder()} />
+                )}
 
-              {currentTab === 'settings' && (
-                <SettingsPage
-                  onOpenWalkthrough={() => setIsWalkthroughOpen(true)}
-                  onOpenAiDrawer={() => setIsAiDrawerOpen(true)}
-                  onLogoutRequest={() => setIsLogoutConfirmOpen(true)}
-                  currentDeviceMode={deviceMode}
-                  onSelectDeviceMode={setDeviceMode}
-                />
-              )}
+                {currentTab === 'settings' && (
+                  <SettingsPage
+                    onOpenWalkthrough={() => setIsWalkthroughOpen(true)}
+                    onOpenAiDrawer={() => setIsAiDrawerOpen(true)}
+                    onLogoutRequest={() => setIsLogoutConfirmOpen(true)}
+                    currentDeviceMode={deviceMode}
+                    onSelectDeviceMode={setDeviceMode}
+                  />
+                )}
+              </Suspense>
             </motion.div>
           </AnimatePresence>
         </main>
@@ -555,8 +689,8 @@ const MainApp: React.FC = () => {
             setIsLogoutConfirmOpen(false);
             setIsLoggingOut(true);
           }}
-          title="Sign Out of Financial Free?"
-          message="Financial Free v6.4.4 (6.0 GB Engine) — Are you sure you want to sign out? Your records and settings are safely synced in your secure Cloud vault."
+          title="Sign Out of FinancialFree?"
+          message="FinancialFree v6.5.0 — Are you sure you want to sign out? Your records and settings are synced in your secure Cloud vault."
           confirmText="Yes, Sign Out"
           isDestructive={true}
         />
@@ -573,7 +707,7 @@ const MainApp: React.FC = () => {
         {/* Real-Time Connectivity Offline/Online Notification */}
         <OfflineIndicator onOpen404={() => setShow404Page(true)} />
 
-        {/* Over-the-Air Software Update & MB Analysis Modal */}
+        {/* Over-the-Air Software Update & Binary Verification Modal */}
         <AppUpdateModal />
 
         {/* Notification Center Drawer (Admin Alerts + APK Update Alerts) */}
@@ -588,6 +722,20 @@ const MainApp: React.FC = () => {
             setIsNotifDrawerOpen(false);
             setCurrentTab('reminders');
           }}
+          onNavigateScreen={(dest) => {
+            setIsNotifDrawerOpen(false);
+            applyDeepLink(dest);
+          }}
+        />
+
+        {/* App Invite Share Sheet */}
+        <ShareSheetModal
+          isOpen={isInviteShareOpen}
+          onClose={() => setIsInviteShareOpen(false)}
+          title="Invite to FinancialFree v6.5.0"
+          text="Track lending, repayments, shared ledgers, and instant UPI payment requests with FinancialFree:"
+          url={`${getShareOrigin()}/invite`}
+          badgeLabel="App Invitation Link"
         />
 
         {/* Android & Mobile App Install Showcase Modal */}
