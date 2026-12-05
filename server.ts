@@ -1,3 +1,4 @@
+import http from 'http';
 import path from 'path';
 import express from 'express';
 import dotenv from 'dotenv';
@@ -9,12 +10,19 @@ dotenv.config();
 const PORT = 3000;
 
 async function startServer() {
+  const httpServer = http.createServer(app);
+  const enableHmr = process.env.ENABLE_HMR === 'true' && process.env.DISABLE_HMR !== 'true';
+  if (!enableHmr) {
+    process.env.DISABLE_HMR = 'true';
+  }
+
   if (process.env.NODE_ENV !== 'production') {
-    const isHmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: isHmrDisabled ? false : true
+        ws: enableHmr ? undefined : false,
+        hmr: enableHmr ? { server: httpServer } : false,
+        watch: process.env.DISABLE_HMR === 'true' ? null : undefined
       },
       appType: 'spa'
     });
@@ -24,7 +32,16 @@ async function startServer() {
     app.use(expressStaticFallback(distPath));
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`Port ${PORT} is already in use. Stop any existing process on port ${PORT} and retry.`);
+      process.exit(1);
+    }
+    console.error('Server error:', err);
+    process.exit(1);
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`FinancialFree server running on http://localhost:${PORT}`);
   });
 }

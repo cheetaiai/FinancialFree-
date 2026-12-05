@@ -93,7 +93,7 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "revision": "0b4587c3f79824b25883b84092f04def"
   }, {
     "url": "index.html",
-    "revision": "b68e1b0c68a5f595eaaa219649dafd44"
+    "revision": "9149a818dff26bf9e6804ed7d7ae9112"
   }, {
     "url": "favicon.png",
     "revision": "bd1018ebbb3201c2c912376f842788dc"
@@ -125,34 +125,34 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "url": "assets/index.es-pE2WV8ri.js",
     "revision": null
   }, {
-    "url": "assets/index-DX_iXFlp.js",
+    "url": "assets/index-X9cZ5S1Z.js",
     "revision": null
   }, {
-    "url": "assets/index-BwSjawCf.css",
+    "url": "assets/index-DTpNGNZF.css",
     "revision": null
   }, {
     "url": "assets/html2canvas.esm-QH1iLAAe.js",
     "revision": null
   }, {
-    "url": "assets/csvExport-Cq1mSqNJ.js",
+    "url": "assets/csvExport-B0XH3MDB.js",
     "revision": null
   }, {
-    "url": "assets/YearlySummaryPage-TGB6PbLL.js",
+    "url": "assets/YearlySummaryPage-sw1TNQZF.js",
     "revision": null
   }, {
-    "url": "assets/ShoppingGroceriesPage-BbDpVnOG.js",
+    "url": "assets/ShoppingGroceriesPage-EBhS_TRB.js",
     "revision": null
   }, {
-    "url": "assets/SettingsPage-WUxOXT-g.js",
+    "url": "assets/SettingsPage-DYEVjfhf.js",
     "revision": null
   }, {
-    "url": "assets/ReportsPage-2hk-gldn.js",
+    "url": "assets/ReportsPage-DYSEhLmR.js",
     "revision": null
   }, {
-    "url": "assets/RemindersPage-C6nKC_QJ.js",
+    "url": "assets/RemindersPage-Befa9fky.js",
     "revision": null
   }, {
-    "url": "assets/MonthlySummaryPage-CrAgi4hk.js",
+    "url": "assets/MonthlySummaryPage-B4yDBAVc.js",
     "revision": null
   }, {
     "url": "assets/aistudio/financialfree_cat_404_3cdc6f47.html",
