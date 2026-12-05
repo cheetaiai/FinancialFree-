@@ -43,6 +43,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const {
     login,
     register,
+    claimInitialAdmin,
+    adminSetupStatus,
     sendPasswordReset,
     loginWithGoogle,
     unauthorizedDomainInfo,
@@ -78,6 +80,43 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
   // Loading states
   const [isLoading, setIsLoading] = useState(false);
+
+  // First-time Admin Claim Setup state
+  const [showAdminClaimForm, setShowAdminClaimForm] = useState(false);
+  const [claimEmail, setClaimEmail] = useState('');
+  const [claimPassword, setClaimPassword] = useState('');
+  const [claimConfirmPassword, setClaimConfirmPassword] = useState('');
+
+  React.useEffect(() => {
+    if (adminSetupStatus?.requiresAdminClaim && adminSetupStatus.unclaimedAdminEmails.length > 0 && !claimEmail) {
+      setClaimEmail(adminSetupStatus.unclaimedAdminEmails[0]);
+    }
+  }, [adminSetupStatus, claimEmail]);
+
+  const handleClaimAdminSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading) return;
+    if (!claimEmail.trim()) {
+      showToast('Select an administrator email address.', 'error');
+      return;
+    }
+    if (claimPassword.trim().length < 8) {
+      showToast('Administrator password must be at least 8 characters long.', 'error');
+      return;
+    }
+    if (claimPassword !== claimConfirmPassword) {
+      showToast('Passwords do not match.', 'error');
+      return;
+    }
+    setIsLoading(true);
+    const ok = await claimInitialAdmin(claimEmail.trim(), claimPassword.trim());
+    setIsLoading(false);
+    if (ok) {
+      setShowAdminClaimForm(false);
+      setClaimPassword('');
+      setClaimConfirmPassword('');
+    }
+  };
 
   // Forgot Password modal states
   const [isForgotModalOpen, setIsForgotModalOpen] = useState(false);
@@ -346,7 +385,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 <div className="flex items-center justify-between text-xs pt-2 border-t border-amber-500/20">
                   <span className="font-semibold text-slate-600 dark:text-slate-400">Current Status</span>
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                     <span>Pending Admin Approval</span>
                   </span>
                 </div>
@@ -456,6 +495,74 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     </code>
                     .
                   </div>
+                </div>
+              )}
+
+              {adminSetupStatus?.requiresAdminClaim && (
+                <div className="p-3.5 rounded-2xl bg-emerald-500/12 border border-emerald-500/30 text-xs space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 text-emerald-900 dark:text-emerald-200">
+                      <KeyRound size={16} className="text-emerald-500 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-bold">First-Time Administrator Setup Required</div>
+                        <p className="text-[11px] opacity-90 mt-0.5">
+                          No server admin key is set yet. Set your initial administrator password once to activate admin login and lock bootstrap setup.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAdminClaimForm(prev => !prev)}
+                      className="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                    >
+                      {showAdminClaimForm ? 'Close' : 'Set Admin Password'}
+                    </button>
+                  </div>
+
+                  {showAdminClaimForm && (
+                    <div className="pt-2 border-t border-emerald-500/20 space-y-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                          Authorized Admin Email
+                        </label>
+                        <select
+                          value={claimEmail}
+                          onChange={e => setClaimEmail(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 text-xs font-mono text-slate-900 dark:text-white"
+                        >
+                          {(adminSetupStatus.unclaimedAdminEmails || []).map(addr => (
+                            <option key={addr} value={addr}>{addr}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="password"
+                          value={claimPassword}
+                          onChange={e => setClaimPassword(e.target.value)}
+                          placeholder="New password (min 8 chars)"
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 text-xs text-slate-900 dark:text-white"
+                        />
+                        <input
+                          type="password"
+                          value={claimConfirmPassword}
+                          onChange={e => setClaimConfirmPassword(e.target.value)}
+                          placeholder="Confirm admin password"
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 text-xs text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <LiquidButton
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        isLoading={isLoading}
+                        onClick={handleClaimAdminSubmit}
+                        className="w-full bg-emerald-600 hover:bg-emerald-500"
+                      >
+                        Activate Admin Account &amp; Sign In
+                      </LiquidButton>
+                    </div>
+                  )}
                 </div>
               )}
 

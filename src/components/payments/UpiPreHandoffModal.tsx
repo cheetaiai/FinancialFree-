@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   ShieldCheck,
@@ -56,9 +56,14 @@ export const UpiPreHandoffModal: React.FC<UpiPreHandoffModalProps> = ({
   const [upiId, setUpiId] = useState(initialUpiId);
   const [selectedPkg, setSelectedPkg] = useState('');
   const [stage, setStage] = useState<HandoffStage>('confirm');
+  const stageRef = useRef<HandoffStage>('confirm');
   const [trackedStatus, setTrackedStatus] = useState<PaymentRequestStatus>('Pending');
   const [nativeNote, setNativeNote] = useState<string>('');
   const [isUpdating, setIsUpdating] = useState(false);
+
+  useEffect(() => {
+    stageRef.current = stage;
+  }, [stage]);
 
   useEffect(() => {
     if (isOpen) {
@@ -105,14 +110,15 @@ export const UpiPreHandoffModal: React.FC<UpiPreHandoffModalProps> = ({
 
     const handleUpiReturn = (e: Event) => {
       const detail = (e as CustomEvent)?.detail || {};
-      const resultStatus = String(detail.status || 'Unverified');
-      const responseText = String(detail.response || detail.message || '');
+      const normalizedStatus = String(detail.status || 'UNVERIFIED').trim().toUpperCase();
+      const responseText = String(detail.rawResponse || detail.response || detail.message || '');
+      stageRef.current = 'returned';
       setStage('returned');
 
-      if (resultStatus === 'Cancelled') {
+      if (normalizedStatus === 'CANCELLED' || normalizedStatus === 'CANCELED') {
         setNativeNote('Cancelled in external UPI app or user backed out.');
         syncRemoteStatus('Cancelled', { statusNote: responseText || 'User cancelled in UPI app' });
-      } else if (resultStatus === 'Failed') {
+      } else if (normalizedStatus === 'FAILURE' || normalizedStatus === 'FAILED') {
         setNativeNote(responseText || 'External UPI app reported a failed transaction.');
         syncRemoteStatus('Failed', { statusNote: responseText || 'UPI app reported failure' });
       } else {
@@ -122,7 +128,7 @@ export const UpiPreHandoffModal: React.FC<UpiPreHandoffModalProps> = ({
             : 'Returned from UPI app. Status is Unverified until verified.'
         );
         syncRemoteStatus('Unverified', {
-          upiResponseCode: detail.responseCode || 'SUBMITTED_UNVERIFIED',
+          upiResponseCode: detail.responseCode || (normalizedStatus === 'SUBMITTED' ? 'SUBMITTED_UNVERIFIED' : normalizedStatus),
           statusNote: responseText || 'Returned from UPI handoff without provider signature'
         });
       }
@@ -130,7 +136,15 @@ export const UpiPreHandoffModal: React.FC<UpiPreHandoffModalProps> = ({
 
     const handleUpiError = (e: Event) => {
       const detail = (e as CustomEvent)?.detail || {};
-      const msg = String(detail.message || 'No compatible UPI payment app is installed on this device.');
+      const reason = String(detail.reason || '');
+      const fallbackMsg =
+        reason === 'invalid_uri'
+          ? 'The UPI payment URI is invalid or missing a payee address.'
+          : reason === 'launch_failed'
+            ? 'Unable to hand off to the selected UPI payment application.'
+            : 'No compatible UPI payment app is installed on this device.';
+      const msg = String(detail.message || fallbackMsg);
+      stageRef.current = 'returned';
       setStage('returned');
       setNativeNote(msg);
       syncRemoteStatus('Failed', { statusNote: msg });
@@ -138,18 +152,16 @@ export const UpiPreHandoffModal: React.FC<UpiPreHandoffModalProps> = ({
     };
 
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && stage === 'awaiting_return') {
-        // Give native ActivityResult bridge event 350ms to arrive first
+      if (document.visibilityState === 'visible' && stageRef.current === 'awaiting_return') {
+        // Give native ActivityResult bridge event 400ms to arrive first
         setTimeout(() => {
-          setStage((prev) => {
-            if (prev === 'awaiting_return') {
-              setNativeNote('Returned to FinancialFree. Select your actual outcome below — link launch alone never marks a payment complete.');
-              syncRemoteStatus('Unverified', { statusNote: 'Returned from external UPI app awaiting verification' });
-              return 'returned';
-            }
-            return prev;
-          });
-        }, 350);
+          if (stageRef.current === 'awaiting_return') {
+            stageRef.current = 'returned';
+            setStage('returned');
+            setNativeNote('Returned to FinancialFree. Select your actual outcome below — link launch alone never marks a payment complete.');
+            syncRemoteStatus('Unverified', { statusNote: 'Returned from external UPI app awaiting verification' });
+          }
+        }, 400);
       }
     };
 

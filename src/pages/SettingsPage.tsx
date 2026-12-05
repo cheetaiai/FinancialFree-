@@ -334,8 +334,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   AI Financial Advisor & Copilot
                 </h3>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
-                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse"></span>
-                  Gemini 2.5 Active
+                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+                  Gemini AI Ready
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -470,8 +470,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   Dual Cloud & LocalStorage Persistence
                 </h3>
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  Cloud + LocalStorage Active
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                  Cloud + LocalStorage
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -581,8 +581,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   Automated Cloud Backup & Manual Restore
                 </h3>
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></span>
-                  Routine Active (Every 5m + On Save)
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
+                  Scheduled Backup Ready
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -869,8 +869,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     Account Session & Sign Out
                   </h3>
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                    Active Secure Session
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                    Signed In
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -899,7 +899,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           </div>
 
-          {/* LIQUID GLASS SYSTEM VERSION & ENGINE TELEMETRY BANNER */}
+          {/* LIQUID GLASS SYSTEM VERSION & ENGINE BANNER */}
           <div className="p-4 rounded-2xl liquid-glass-secondary border border-blue-500/30 shadow-inner relative overflow-hidden group">
             {/* Specular glass reflection & aura */}
             <div className="absolute -top-12 -right-12 w-36 h-36 bg-gradient-to-br from-blue-500/20 via-indigo-500/15 to-transparent rounded-full blur-2xl pointer-events-none group-hover:scale-125 transition-transform duration-700" />
@@ -909,21 +909,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-teal-400 p-0.5 shadow-md flex items-center justify-center shrink-0">
                   <div className="w-full h-full rounded-[10px] bg-slate-900/90 flex items-center justify-center text-blue-400">
-                    <Sparkles size={18} className="animate-pulse" />
+                    <Sparkles size={18} />
                   </div>
                 </div>
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-black text-slate-900 dark:text-white tracking-tight">
-                      FinancialFree Pro Engine
+                      FinancialFree
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-gradient-to-r from-emerald-500/20 via-teal-500/20 to-blue-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 shadow-xs backdrop-blur-md flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-gradient-to-r from-emerald-500/20 via-teal-500/20 to-blue-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 shadow-xs backdrop-blur-md">
                       v6.5.0 Release
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    120 FPS Liquid Glass Composited • Persistent Multi-Tier Vault • Active Admin Pipeline
+                    Android &amp; Web Edition • Offline-Ready Ledger • Cloud Sync
                   </p>
                 </div>
               </div>
@@ -953,19 +952,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 pt-3 border-t border-slate-200/50 dark:border-white/10 text-[10px]">
               <div className="p-2 rounded-xl bg-white/40 dark:bg-white/5 border border-white/20 dark:border-white/5 flex flex-col">
                 <span className="text-slate-400 uppercase tracking-wider font-bold text-[9px]">Build Version</span>
-                <span className="font-black text-slate-800 dark:text-slate-200 font-mono mt-0.5">v6.5.0-release</span>
+                <span className="font-black text-slate-800 dark:text-slate-200 font-mono mt-0.5">v6.5.0 (60500)</span>
               </div>
               <div className="p-2 rounded-xl bg-white/40 dark:bg-white/5 border border-white/20 dark:border-white/5 flex flex-col">
-                <span className="text-slate-400 uppercase tracking-wider font-bold text-[9px]">Storage Engine</span>
+                <span className="text-slate-400 uppercase tracking-wider font-bold text-[9px]">Storage Mode</span>
                 <span className="font-black text-emerald-600 dark:text-emerald-400 font-mono mt-0.5">Local + Cloud Vault</span>
               </div>
               <div className="p-2 rounded-xl bg-white/40 dark:bg-white/5 border border-white/20 dark:border-white/5 flex flex-col">
-                <span className="text-slate-400 uppercase tracking-wider font-bold text-[9px]">UI Acceleration</span>
-                <span className="font-black text-indigo-600 dark:text-indigo-400 font-mono mt-0.5">120 FPS Liquid Glass</span>
+                <span className="text-slate-400 uppercase tracking-wider font-bold text-[9px]">Package ID</span>
+                <span className="font-black text-indigo-600 dark:text-indigo-400 font-mono mt-0.5">com.financialfree.app</span>
               </div>
               <div className="p-2 rounded-xl bg-white/40 dark:bg-white/5 border border-white/20 dark:border-white/5 flex flex-col">
-                <span className="text-slate-400 uppercase tracking-wider font-bold text-[9px]">Admin Pipeline</span>
-                <span className="font-black text-teal-600 dark:text-teal-400 font-mono mt-0.5">Verified Operational</span>
+                <span className="text-slate-400 uppercase tracking-wider font-bold text-[9px]">Edition</span>
+                <span className="font-black text-teal-600 dark:text-teal-400 font-mono mt-0.5">Web &amp; Android</span>
               </div>
             </div>
           </div>

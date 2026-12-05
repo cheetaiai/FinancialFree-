@@ -101,9 +101,8 @@ export const LiquidGlassVersionCard: React.FC = () => {
             <div className="w-full h-full rounded-[14px] bg-white dark:bg-slate-950 flex items-center justify-center text-blue-600 dark:text-blue-400 backdrop-blur-md">
               <Sparkles size={26} className="animate-pulse" />
             </div>
-            <span className="absolute -top-1 -right-1 flex h-4 w-4">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-4 w-4 bg-emerald-500 border-2 border-white dark:border-slate-950" />
+            <span className="absolute -top-1 -right-1 flex h-3.5 w-3.5">
+              <span className="relative inline-flex rounded-full h-3.5 w-3.5 bg-emerald-500 border-2 border-white dark:border-slate-950" />
             </span>
           </div>
 

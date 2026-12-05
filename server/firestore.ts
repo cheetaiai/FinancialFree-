@@ -11,29 +11,62 @@ interface FirebaseConfig {
   messagingSenderId?: string;
 }
 
-export let firebaseConfig: FirebaseConfig = {
-  projectId: process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'financialfreestudio',
-  appId: process.env.FIREBASE_APP_ID || process.env.VITE_FIREBASE_APP_ID || '1:844725196136:web:d76436c027568bf1b2f2dd',
-  apiKey: process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || 'AIzaSyCAiGwtVgGpUj6HfPVtRP9qmAIn3iahJdo',
-  authDomain: process.env.FIREBASE_AUTH_DOMAIN || process.env.VITE_FIREBASE_AUTH_DOMAIN || 'financialfreestudio.firebaseapp.com',
-  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET || 'financialfreestudio.firebasestorage.app',
-  messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '844725196136'
-};
+const REVOKED_FIREBASE_KEYS = new Set([
+  'AIzaSyDL-B5oHnSA3WixMdnwLgGA2_Q1wRDencQ'
+]);
+const STALE_FIREBASE_PROJECTS = new Set([
+  'financialfree-c171e'
+]);
 
+function pickValidApiKey(...candidates: Array<string | undefined>): string {
+  for (const raw of candidates) {
+    const val = (raw || '').trim();
+    if (val && !REVOKED_FIREBASE_KEYS.has(val)) {
+      return val;
+    }
+  }
+  return 'AIzaSyCAiGwtVgGpUj6HfPVtRP9qmAIn3iahJdo';
+}
+
+function pickValidProjectId(...candidates: Array<string | undefined>): string {
+  for (const raw of candidates) {
+    const val = (raw || '').trim();
+    if (val && !STALE_FIREBASE_PROJECTS.has(val)) {
+      return val;
+    }
+  }
+  return 'financialfreestudio';
+}
+
+let bundledConfig: Partial<FirebaseConfig> = {};
 try {
   const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
   if (fs.existsSync(configPath)) {
-    const raw = fs.readFileSync(configPath, 'utf-8');
-    const parsed = JSON.parse(raw);
-    firebaseConfig = {
-      ...firebaseConfig,
-      ...parsed,
-      apiKey: process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || parsed.apiKey || ''
-    };
+    bundledConfig = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
   }
-} catch (e) {
+} catch {
   // Use defaults
 }
+
+const resolvedProjectId = pickValidProjectId(
+  bundledConfig.projectId,
+  process.env.FIREBASE_PROJECT_ID,
+  process.env.VITE_FIREBASE_PROJECT_ID
+);
+
+export let firebaseConfig: FirebaseConfig = {
+  projectId: resolvedProjectId,
+  appId: bundledConfig.appId || process.env.FIREBASE_APP_ID || process.env.VITE_FIREBASE_APP_ID || '1:844725196136:web:d76436c027568bf1b2f2dd',
+  apiKey: pickValidApiKey(
+    process.env.FIREBASE_API_KEY,
+    process.env.VITE_FIREBASE_API_KEY,
+    bundledConfig.apiKey
+  ),
+  authDomain: bundledConfig.authDomain || `${resolvedProjectId}.firebaseapp.com`,
+  firestoreDatabaseId: bundledConfig.firestoreDatabaseId || process.env.FIREBASE_DATABASE_ID || process.env.VITE_FIREBASE_DATABASE_ID || '(default)',
+  storageBucket: bundledConfig.storageBucket || `${resolvedProjectId}.firebasestorage.app`,
+  messagingSenderId: bundledConfig.messagingSenderId || process.env.FIREBASE_MESSAGING_SENDER_ID || process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '844725196136'
+};
 
 function toFirestoreValue(val: any): any {
   if (val === null || val === undefined) return { nullValue: null };

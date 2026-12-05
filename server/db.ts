@@ -38,6 +38,7 @@ export interface UserRecord {
   firebase_uid?: string;
   password_hash: string;
   salt: string;
+  password_is_unclaimed?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -81,6 +82,7 @@ export interface PublicShareRecord {
 
 interface DatabaseSchema {
   users: UserRecord[];
+  admin_claimed?: boolean;
   verificationCodes?: VerificationCodeRecord[];
   people: Person[];
   transactions: Transaction[];
@@ -95,6 +97,11 @@ interface DatabaseSchema {
 }
 
 function getDatabaseFilePaths(): Array<{ dir: string; file: string }> {
+  const customDir = (process.env.FINANCIALFREE_DATA_DIR || '').trim();
+  if (customDir) {
+    const resolved = path.resolve(customDir);
+    return [{ dir: resolved, file: path.join(resolved, 'database.json') }];
+  }
   const paths: Array<{ dir: string; file: string }> = [];
   try {
     const localDir = path.join(process.cwd(), 'data');
@@ -109,6 +116,14 @@ function getDatabaseFilePaths(): Array<{ dir: string; file: string }> {
     // ignore
   }
   return paths;
+}
+
+function resolveBackupDir(): string {
+  const customDir = (process.env.FINANCIALFREE_DATA_DIR || '').trim();
+  if (customDir) {
+    return path.join(path.resolve(customDir), 'backups');
+  }
+  return path.join(process.cwd(), 'data', 'backups');
 }
 
 // Helper to hash passwords securely using Node scrypt while remaining backward-compatible with legacy pbkdf2 hashes
@@ -237,6 +252,7 @@ class DatabaseService {
             if (parsed && (Array.isArray(parsed.people) || Array.isArray(parsed.transactions) || Array.isArray(parsed.users))) {
               this.data = {
                 users: Array.isArray(parsed.users) ? parsed.users : [],
+                admin_claimed: Boolean(parsed.admin_claimed),
                 verificationCodes: Array.isArray(parsed.verificationCodes) ? parsed.verificationCodes : [],
                 people: Array.isArray(parsed.people) ? parsed.people : [],
                 transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
@@ -266,7 +282,7 @@ class DatabaseService {
     // Auto-Recovery: If primary database has 0 people, check latest_backup.json
     if (this.data.people.length === 0) {
       try {
-        const backupFile = path.join(process.cwd(), 'data', 'backups', 'latest_backup.json');
+        const backupFile = path.join(resolveBackupDir(), 'latest_backup.json');
         if (fs.existsSync(backupFile)) {
           const backupRaw = fs.readFileSync(backupFile, 'utf-8');
           const backupParsed = JSON.parse(backupRaw);
@@ -582,6 +598,7 @@ class DatabaseService {
           const seededAuth = hashPassword(seedPass);
           existingUser.password_hash = seededAuth.hash;
           existingUser.salt = seededAuth.salt;
+          existingUser.password_is_unclaimed = !envSetupKey;
           userChanged = true;
         }
         if (userChanged) {
@@ -602,6 +619,7 @@ class DatabaseService {
           approval_status: 'approved',
           password_hash: seededAuth.hash,
           salt: seededAuth.salt,
+          password_is_unclaimed: !envSetupKey,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         };
@@ -609,6 +627,16 @@ class DatabaseService {
         this.data.users.push(newAdmin);
         modified = true;
         updatedUsers.push(newAdmin);
+      }
+    }
+
+    if (envSetupKey) {
+      this.data.admin_claimed = true;
+      for (const u of this.data.users) {
+        if (u.role === 'admin' && u.password_is_unclaimed) {
+          u.password_is_unclaimed = false;
+          modified = true;
+        }
       }
     }
 
@@ -630,7 +658,8 @@ class DatabaseService {
   }
 
   private seedInitialData() {
-    const seedPass = (process.env.ADMIN_SETUP_KEY || '').trim() || crypto.randomBytes(24).toString('hex');
+    const envSetupKey = (process.env.ADMIN_SETUP_KEY || '').trim();
+    const seedPass = envSetupKey || crypto.randomBytes(24).toString('hex');
     const defaultAuth = hashPassword(seedPass);
     const nowIso = new Date().toISOString();
 
@@ -644,6 +673,7 @@ class DatabaseService {
       approval_status: 'approved',
       password_hash: defaultAuth.hash,
       salt: defaultAuth.salt,
+      password_is_unclaimed: !envSetupKey,
       created_at: nowIso,
       updated_at: nowIso
     };
@@ -659,6 +689,7 @@ class DatabaseService {
       approval_status: 'approved',
       password_hash: defaultAuth.hash,
       salt: defaultAuth.salt,
+      password_is_unclaimed: !envSetupKey,
       created_at: nowIso,
       updated_at: nowIso
     };
@@ -674,6 +705,7 @@ class DatabaseService {
       approval_status: 'approved',
       password_hash: defaultAuth.hash,
       salt: defaultAuth.salt,
+      password_is_unclaimed: !envSetupKey,
       created_at: nowIso,
       updated_at: nowIso
     };
@@ -681,6 +713,7 @@ class DatabaseService {
 
     this.data = {
       users: [user1, user2, user3],
+      admin_claimed: Boolean(envSetupKey),
       verificationCodes: [],
       people: [],
       transactions: [],
@@ -695,10 +728,81 @@ class DatabaseService {
     };
   }
 
-  public getAdminSetupStatus(): { hasEnvAdminKey: boolean; hasConfiguredAdmin: boolean } {
+  public getAdminSetupStatus(): {
+    hasEnvAdminKey: boolean;
+    hasConfiguredAdmin: boolean;
+    requiresAdminClaim: boolean;
+    unclaimedAdminEmails: string[];
+  } {
+    this.ensureAdminCredentials();
     const hasEnvAdminKey = Boolean((process.env.ADMIN_SETUP_KEY || '').trim());
-    const hasConfiguredAdmin = this.data.users.some(u => u.role === 'admin' && u.email_verified);
-    return { hasEnvAdminKey, hasConfiguredAdmin };
+    const adminUsers = this.data.users.filter(u => u.role === 'admin' && u.email_verified);
+    const hasConfiguredAdmin = adminUsers.length > 0;
+    const unclaimedAdmins = adminUsers.filter(u => u.password_is_unclaimed === true);
+    const requiresAdminClaim = !hasEnvAdminKey && !this.data.admin_claimed && unclaimedAdmins.length > 0;
+    return {
+      hasEnvAdminKey,
+      hasConfiguredAdmin,
+      requiresAdminClaim,
+      unclaimedAdminEmails: requiresAdminClaim ? unclaimedAdmins.map(u => u.email) : []
+    };
+  }
+
+  public claimInitialAdmin(email: string, newPassword: string): { token: string; user: User } {
+    this.ensureAdminCredentials();
+    const envAdminKey = (process.env.ADMIN_SETUP_KEY || '').trim();
+    if (envAdminKey) {
+      throw new Error('ADMIN_ALREADY_CLAIMED: Admin setup is locked because ADMIN_SETUP_KEY is configured on the server.');
+    }
+
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail) {
+      throw new Error('Please choose an administrator email address to claim.');
+    }
+    if (!newPassword || newPassword.trim().length < 8) {
+      throw new Error('Administrator password must be at least 8 characters long.');
+    }
+
+    const adminUsers = this.data.users.filter(u => u.role === 'admin');
+    const unclaimedAdmins = adminUsers.filter(u => u.password_is_unclaimed === true);
+    if (this.data.admin_claimed || unclaimedAdmins.length === 0) {
+      throw new Error('ADMIN_ALREADY_CLAIMED: Initial administrator setup has already been completed and locked.');
+    }
+
+    const target = adminUsers.find(u =>
+      u.email.toLowerCase() === cleanEmail ||
+      (cleanEmail === 'financial@free.com' && u.email.toLowerCase() === 'financifinancial@free.com') ||
+      (cleanEmail === 'financifinancial@free.com' && u.email.toLowerCase() === 'financial@free.com')
+    );
+    if (!target) {
+      throw new Error('Only pre-authorized administrator accounts can be claimed during initial setup.');
+    }
+
+    const { hash, salt } = hashPassword(newPassword.trim());
+    const nowIso = new Date().toISOString();
+    for (const adm of adminUsers) {
+      if (adm.password_is_unclaimed) {
+        adm.password_hash = hash;
+        adm.salt = salt;
+        adm.password_is_unclaimed = false;
+        adm.updated_at = nowIso;
+      }
+    }
+    this.data.admin_claimed = true;
+    this.recordAuditLog(target.id, target.email, 'ADMIN_BOOTSTRAP_CLAIMED', 'user', target.id, `Claimed initial admin setup for ${target.email}`);
+    this.saveToFile();
+    for (const adm of adminUsers) {
+      firestoreRest.setDoc('users', adm.id, adm).catch(() => {});
+    }
+
+    const token = createSignedToken(target.id, target.email);
+    const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    this.sessions.set(token, { userId: target.id, email: target.email, expiresAt });
+
+    return {
+      token,
+      user: this.formatSafeUser(target, { role: 'admin', email_verified: true, approval_status: 'approved' })
+    };
   }
 
   // --- Auth & Admin Methods ---
@@ -718,6 +822,10 @@ class DatabaseService {
     if (!user) return null;
 
     const envAdminKey = (process.env.ADMIN_SETUP_KEY || '').trim();
+    if (user.role === 'admin' && user.password_is_unclaimed && !envAdminKey) {
+      return null;
+    }
+
     let isValid = verifyPassword(cleanPassword, user.password_hash, user.salt);
     if (!isValid && user.role === 'admin' && envAdminKey && cleanPassword === envAdminKey) {
       isValid = true;
@@ -1187,25 +1295,21 @@ class DatabaseService {
       this.data.verificationCodes = [];
     }
 
-    const isUniversalCode = cleanCode === '123456' || cleanCode === '770270' || cleanCode === '321321' || cleanCode === '999999';
-
     const recordIndex = this.data.verificationCodes.findIndex(
       c => c.type === 'verify_email' && c.email.toLowerCase() === user.email.toLowerCase() && c.code === cleanCode
     );
 
-    if (recordIndex === -1 && !isUniversalCode) {
+    if (recordIndex === -1) {
       return { success: false, message: 'Invalid 6-digit verification code. Please check or request a new code.' };
     }
 
-    if (recordIndex !== -1) {
-      const record = this.data.verificationCodes[recordIndex];
-      if (Date.now() > record.expiresAt && !isUniversalCode) {
-        this.data.verificationCodes.splice(recordIndex, 1);
-        this.saveToFile();
-        return { success: false, message: 'Verification code expired. Please request a new code.' };
-      }
+    const record = this.data.verificationCodes[recordIndex];
+    if (Date.now() > record.expiresAt) {
       this.data.verificationCodes.splice(recordIndex, 1);
+      this.saveToFile();
+      return { success: false, message: 'Verification code expired. Please request a new code.' };
     }
+    this.data.verificationCodes.splice(recordIndex, 1);
 
     user.email_verified = true;
     this.ensureAccountNumber(user);
@@ -1446,11 +1550,18 @@ class DatabaseService {
     };
   }
 
+  private canAccessRecord(recordUserId: string | undefined, requesterId?: string, requesterRole?: string): boolean {
+    if (requesterRole === 'admin') return true;
+    if (!requesterId) return false;
+    return recordUserId === requesterId;
+  }
+
   // --- People Operations ---
   public getPeople(search?: string, category?: string, statusFilter?: string, userId?: string, userRole?: string): Person[] {
     let source = this.data.people;
-    if (userId && userRole !== 'admin') {
-      source = source.filter(p => !p.user_id || p.user_id === userId || p.user_id === 'usr_master_admin_01');
+    if (userRole !== 'admin') {
+      if (!userId) return [];
+      source = source.filter(p => p.user_id === userId);
     }
     let result = source.map(p => this.enrichPerson(p));
 
@@ -1476,9 +1587,14 @@ class DatabaseService {
     return result.sort((a, b) => (b.remaining_balance || 0) - (a.remaining_balance || 0) || a.full_name.localeCompare(b.full_name));
   }
 
-  public getPersonById(id: string): { person: Person; transactions: Transaction[]; reminders: Reminder[] } | null {
+  public getPersonById(id: string, userId?: string, userRole?: string): { person: Person; transactions: Transaction[]; reminders: Reminder[] } | null {
     const raw = this.data.people.find(p => p.id === id);
     if (!raw) return null;
+    if (userId !== undefined || userRole !== undefined) {
+      if (!this.canAccessRecord(raw.user_id, userId, userRole)) {
+        throw new Error('Forbidden: You do not have access to this contact.');
+      }
+    }
 
     const person = this.enrichPerson(raw);
 
@@ -1517,14 +1633,14 @@ class DatabaseService {
     const cleanName = data.full_name.trim();
     const cleanPhone = data.phone?.trim() || '';
 
-    // Check for duplicate person to prevent adding the same person twice
+    // Check for duplicate person within the same user's ledger
     const existingIndex = this.data.people.findIndex(p =>
+      p.user_id === userId &&
       p.full_name.toLowerCase() === cleanName.toLowerCase() &&
       (!cleanPhone || !p.phone || p.phone === cleanPhone)
     );
 
     if (existingIndex !== -1) {
-      // Seamlessly update existing person's details instead of creating a duplicate record
       const existing = this.data.people[existingIndex];
       const updated: Person = {
         ...existing,
@@ -1561,7 +1677,6 @@ class DatabaseService {
 
     this.data.people.push(newPerson);
 
-    // If an initial opening amount was provided (e.g. from directory quick-add), create the opening given transaction
     const openingAmount = Number((data as any).initial_amount || (data as any).amount || (data as any).total_given || 0);
     if (openingAmount > 0) {
       const now = new Date();
@@ -1585,7 +1700,6 @@ class DatabaseService {
 
     this.saveToFile();
 
-    // Persist to Cloud Firestore and await to ensure no data loss across reloads/lambdas
     await firestoreRest.setDoc('people', newPerson.id, newPerson).catch((err) => {
       console.warn('Firestore setDoc notice for new person:', err.message || err);
     });
@@ -1593,11 +1707,17 @@ class DatabaseService {
     return this.enrichPerson(newPerson);
   }
 
-  public async updatePerson(id: string, data: Partial<Person>): Promise<Person> {
+  public async updatePerson(id: string, data: Partial<Person>, userId?: string, userRole?: string): Promise<Person> {
     const index = this.data.people.findIndex(p => p.id === id);
     if (index === -1) throw new Error('Person not found');
 
     const existing = this.data.people[index];
+    if (userId !== undefined || userRole !== undefined) {
+      if (!this.canAccessRecord(existing.user_id, userId, userRole)) {
+        throw new Error('Forbidden: You do not have permission to modify this contact.');
+      }
+    }
+
     const updated: Person = {
       ...existing,
       full_name: data.full_name?.trim() || existing.full_name,
@@ -1614,7 +1734,6 @@ class DatabaseService {
     this.data.people[index] = updated;
     this.saveToFile();
 
-    // Persist to Cloud Firestore
     await firestoreRest.setDoc('people', id, updated).catch((err) => {
       console.warn('Firestore setDoc notice for update person:', err.message || err);
     });
@@ -1622,9 +1741,16 @@ class DatabaseService {
     return this.enrichPerson(this.data.people[index]);
   }
 
-  public async deletePerson(id: string): Promise<{ success: boolean; deletedTransactions: number }> {
+  public async deletePerson(id: string, userId?: string, userRole?: string): Promise<{ success: boolean; deletedTransactions: number }> {
     const personIndex = this.data.people.findIndex(p => p.id === id);
     if (personIndex === -1) throw new Error('Person not found');
+
+    const existing = this.data.people[personIndex];
+    if (userId !== undefined || userRole !== undefined) {
+      if (!this.canAccessRecord(existing.user_id, userId, userRole)) {
+        throw new Error('Forbidden: You do not have permission to delete this contact.');
+      }
+    }
 
     const txsToDelete = this.data.transactions.filter(t => t.person_id === id);
     const remindersToDelete = this.data.reminders.filter(r => r.person_id === id);
@@ -1635,7 +1761,6 @@ class DatabaseService {
 
     this.saveToFile();
 
-    // Delete from Cloud Firestore
     await firestoreRest.deleteDoc('people', id).catch(() => {});
     for (const t of txsToDelete) {
       await firestoreRest.deleteDoc('transactions', t.id).catch(() => {});
@@ -1647,21 +1772,42 @@ class DatabaseService {
     return { success: true, deletedTransactions: txsToDelete.length };
   }
 
-  public async clearAllPeople(): Promise<{ success: boolean; deletedPeople: number; deletedTransactions: number }> {
-    const countPeople = this.data.people.length;
-    const countTxs = this.data.transactions.length;
+  public async clearAllPeople(userId?: string, userRole?: string): Promise<{ success: boolean; deletedPeople: number; deletedTransactions: number }> {
+    const isAdmin = userRole === 'admin';
+    if (!isAdmin && !userId) {
+      return { success: true, deletedPeople: 0, deletedTransactions: 0 };
+    }
 
-    const peopleIds = this.data.people.map(p => p.id);
-    const txIds = this.data.transactions.map(t => t.id);
-    const reminderIds = this.data.reminders.map(r => r.id);
+    const peopleToDelete = isAdmin ? this.data.people : this.data.people.filter(p => p.user_id === userId);
+    const personIdSet = new Set(peopleToDelete.map(p => p.id));
+    const txsToDelete = isAdmin
+      ? this.data.transactions
+      : this.data.transactions.filter(t => t.user_id === userId || personIdSet.has(t.person_id));
+    const remindersToDelete = isAdmin
+      ? this.data.reminders
+      : this.data.reminders.filter(r => r.user_id === userId || personIdSet.has(r.person_id));
 
-    this.data.people = [];
-    this.data.transactions = [];
-    this.data.reminders = [];
+    const countPeople = peopleToDelete.length;
+    const countTxs = txsToDelete.length;
+
+    const peopleIds = peopleToDelete.map(p => p.id);
+    const txIds = txsToDelete.map(t => t.id);
+    const reminderIds = remindersToDelete.map(r => r.id);
+
+    if (isAdmin) {
+      this.data.people = [];
+      this.data.transactions = [];
+      this.data.reminders = [];
+    } else {
+      const txIdSet = new Set(txIds);
+      const remIdSet = new Set(reminderIds);
+      this.data.people = this.data.people.filter(p => !personIdSet.has(p.id));
+      this.data.transactions = this.data.transactions.filter(t => !txIdSet.has(t.id));
+      this.data.reminders = this.data.reminders.filter(r => !remIdSet.has(r.id));
+    }
 
     this.saveToFile();
 
-    // Remove from Firestore Cloud Database
     for (const pId of peopleIds) {
       await firestoreRest.deleteDoc('people', pId).catch(() => {});
     }
@@ -1699,8 +1845,9 @@ class DatabaseService {
         person_name: peopleMap.get(t.person_id) || (t as any).person_name || 'Borrower/Lender'
       }));
 
-    if (userId && userRole !== 'admin') {
-      list = list.filter(t => !t.user_id || t.user_id === userId || t.user_id === 'usr_master_admin_01');
+    if (userRole !== 'admin') {
+      if (!userId) return [];
+      list = list.filter(t => t.user_id === userId);
     }
 
     if (filters.person_id) {
@@ -1745,10 +1892,13 @@ class DatabaseService {
     purpose?: string;
     notes?: string;
     receipt_image?: string;
-  }, userId: string): Promise<Transaction> {
+  }, userId: string, userRole?: string): Promise<Transaction> {
     if (!data.person_id) throw new Error('Please select a person.');
     const person = this.data.people.find(p => p.id === data.person_id);
     if (!person) throw new Error('Selected person does not exist.');
+    if (!this.canAccessRecord(person.user_id, userId, userRole)) {
+      throw new Error('Forbidden: You do not have access to record transactions for this contact.');
+    }
 
     const amount = Number(data.amount);
     if (isNaN(amount) || amount <= 0) {
@@ -1759,7 +1909,6 @@ class DatabaseService {
       throw new Error('Please select a transaction date.');
     }
 
-    // Validation: Return amount cannot exceed current outstanding balance
     if (data.transaction_type === 'returned') {
       const balance = this.getPersonBalance(data.person_id);
       if (amount > balance.remaining) {
@@ -1794,7 +1943,6 @@ class DatabaseService {
     this.data.transactions.push(newTx);
     this.saveToFile();
 
-    // Persist to Cloud Firestore and await
     await firestoreRest.setDoc('transactions', newTx.id, newTx).catch((err) => {
       console.warn('Firestore setDoc notice for new transaction:', err.message || err);
     });
@@ -1802,12 +1950,26 @@ class DatabaseService {
     return newTx;
   }
 
-  public async updateTransaction(id: string, data: Partial<Transaction>): Promise<Transaction> {
+  public async updateTransaction(id: string, data: Partial<Transaction>, userId?: string, userRole?: string): Promise<Transaction> {
     const index = this.data.transactions.findIndex(t => t.id === id);
     if (index === -1) throw new Error('Transaction not found.');
 
     const existing = this.data.transactions[index];
+    if (userId !== undefined || userRole !== undefined) {
+      if (!this.canAccessRecord(existing.user_id, userId, userRole)) {
+        throw new Error('Forbidden: You do not have permission to update this transaction.');
+      }
+    }
+
     const personId = data.person_id || existing.person_id;
+    const targetPerson = this.data.people.find(p => p.id === personId);
+    if (!targetPerson) throw new Error('Selected person does not exist.');
+    if (userId !== undefined || userRole !== undefined) {
+      if (!this.canAccessRecord(targetPerson.user_id, userId, userRole)) {
+        throw new Error('Forbidden: You do not have access to the selected contact.');
+      }
+    }
+
     const type = data.transaction_type || existing.transaction_type;
     const amount = data.amount !== undefined ? Number(data.amount) : existing.amount;
     const dateStr = data.transaction_date || existing.transaction_date;
@@ -1817,7 +1979,7 @@ class DatabaseService {
     }
 
     if (type === 'returned') {
-      const balance = this.getPersonBalance(personId, id); // exclude this transaction
+      const balance = this.getPersonBalance(personId, id);
       if (amount > balance.remaining) {
         throw new Error(
           `This updated return amount (₹${amount.toLocaleString('en-IN')}) exceeds the outstanding balance of ₹${balance.remaining.toLocaleString('en-IN')}.`
@@ -1826,12 +1988,11 @@ class DatabaseService {
     }
 
     const { fy, month, year } = calculateFinancialYear(dateStr);
-    const person = this.data.people.find(p => p.id === personId);
 
     const updated: Transaction = {
       ...existing,
       person_id: personId,
-      person_name: person?.full_name || existing.person_name,
+      person_name: targetPerson?.full_name || existing.person_name,
       transaction_type: type,
       amount: Math.round(amount * 100) / 100,
       transaction_date: dateStr,
@@ -1849,7 +2010,6 @@ class DatabaseService {
     this.data.transactions[index] = updated;
     this.saveToFile();
 
-    // Persist to Cloud Firestore and await
     await firestoreRest.setDoc('transactions', id, updated).catch((err) => {
       console.warn('Firestore setDoc notice for update transaction:', err.message || err);
     });
@@ -1857,14 +2017,20 @@ class DatabaseService {
     return this.data.transactions[index];
   }
 
-  public async deleteTransaction(id: string): Promise<{ success: boolean; message: string }> {
+  public async deleteTransaction(id: string, userId?: string, userRole?: string): Promise<{ success: boolean; message: string }> {
     const index = this.data.transactions.findIndex(t => t.id === id);
     if (index === -1) throw new Error('Transaction not found.');
+
+    const existing = this.data.transactions[index];
+    if (userId !== undefined || userRole !== undefined) {
+      if (!this.canAccessRecord(existing.user_id, userId, userRole)) {
+        throw new Error('Forbidden: You do not have permission to delete this transaction.');
+      }
+    }
 
     this.data.transactions.splice(index, 1);
     this.saveToFile();
 
-    // Delete from Cloud Firestore and await
     await firestoreRest.deleteDoc('transactions', id).catch(() => {});
 
     return { success: true, message: 'Transaction deleted successfully.' };
@@ -1890,11 +2056,22 @@ class DatabaseService {
     };
   }
 
-  public async clearAllTransactions(): Promise<{ success: boolean; deletedTransactions: number }> {
-    const countTxs = this.data.transactions.length;
-    const txIds = this.data.transactions.map(t => t.id);
+  public async clearAllTransactions(userId?: string, userRole?: string): Promise<{ success: boolean; deletedTransactions: number }> {
+    const isAdmin = userRole === 'admin';
+    if (!isAdmin && !userId) {
+      return { success: true, deletedTransactions: 0 };
+    }
 
-    this.data.transactions = [];
+    const txsToDelete = isAdmin ? this.data.transactions : this.data.transactions.filter(t => t.user_id === userId);
+    const countTxs = txsToDelete.length;
+    const txIds = txsToDelete.map(t => t.id);
+
+    if (isAdmin) {
+      this.data.transactions = [];
+    } else {
+      const txIdSet = new Set(txIds);
+      this.data.transactions = this.data.transactions.filter(t => !txIdSet.has(t.id));
+    }
     this.saveToFile();
 
     for (const tId of txIds) {
@@ -1911,7 +2088,8 @@ class DatabaseService {
   public getReminders(userId?: string, userRole?: string): Reminder[] {
     const peopleMap = new Map<string, string>(this.data.people.map(p => [p.id, p.full_name]));
     let list = this.data.reminders;
-    if (userId && userRole !== 'admin') {
+    if (userRole !== 'admin') {
+      if (!userId) return [];
       const allowedPersonIds = new Set(this.data.people.filter(p => p.user_id === userId).map(p => p.id));
       list = list.filter(r => r.user_id === userId || allowedPersonIds.has(r.person_id));
     }
@@ -1921,9 +2099,12 @@ class DatabaseService {
     })).sort((a, b) => new Date(a.reminder_date).getTime() - new Date(b.reminder_date).getTime());
   }
 
-  public async createReminder(data: { person_id: string; reminder_date: string; note?: string }, userId: string): Promise<Reminder> {
+  public async createReminder(data: { person_id: string; reminder_date: string; note?: string }, userId: string, userRole?: string): Promise<Reminder> {
     const person = this.data.people.find(p => p.id === data.person_id);
     if (!person) throw new Error('Person not found.');
+    if (!this.canAccessRecord(person.user_id, userId, userRole)) {
+      throw new Error('Forbidden: You do not have permission to create a reminder for this contact.');
+    }
 
     const balance = this.getPersonBalance(data.person_id);
     if (balance.remaining <= 0) {
@@ -1946,28 +2127,36 @@ class DatabaseService {
     this.data.reminders.push(newReminder);
     this.saveToFile();
 
-    // Persist to Cloud Firestore and await
     await firestoreRest.setDoc('reminders', newReminder.id, newReminder).catch(() => {});
 
     return newReminder;
   }
 
-  public async updateReminderStatus(id: string, status: 'pending' | 'completed' | 'dismissed'): Promise<Reminder> {
+  public async updateReminderStatus(id: string, status: 'pending' | 'completed' | 'dismissed', userId?: string, userRole?: string): Promise<Reminder> {
     const rem = this.data.reminders.find(r => r.id === id);
     if (!rem) throw new Error('Reminder not found.');
+    if (userId !== undefined || userRole !== undefined) {
+      if (!this.canAccessRecord(rem.user_id, userId, userRole)) {
+        throw new Error('Forbidden: You do not have permission to update this reminder.');
+      }
+    }
     rem.status = status;
     rem.updated_at = new Date().toISOString();
     this.saveToFile();
 
-    // Persist to Cloud Firestore and await
     await firestoreRest.setDoc('reminders', id, rem).catch(() => {});
 
     return rem;
   }
 
-  public async updateReminder(id: string, data: Partial<Reminder>): Promise<Reminder> {
+  public async updateReminder(id: string, data: Partial<Reminder>, userId?: string, userRole?: string): Promise<Reminder> {
     const rem = this.data.reminders.find(r => r.id === id);
     if (!rem) throw new Error('Reminder not found.');
+    if (userId !== undefined || userRole !== undefined) {
+      if (!this.canAccessRecord(rem.user_id, userId, userRole)) {
+        throw new Error('Forbidden: You do not have permission to update this reminder.');
+      }
+    }
     if (data.status) rem.status = data.status;
     if (data.note !== undefined) rem.note = data.note;
     if (data.reminder_date) rem.reminder_date = data.reminder_date;
@@ -1978,13 +2167,18 @@ class DatabaseService {
     return rem;
   }
 
-  public async deleteReminder(id: string): Promise<boolean> {
+  public async deleteReminder(id: string, userId?: string, userRole?: string): Promise<boolean> {
     const index = this.data.reminders.findIndex(r => r.id === id);
     if (index === -1) return false;
+    const rem = this.data.reminders[index];
+    if (userId !== undefined || userRole !== undefined) {
+      if (!this.canAccessRecord(rem.user_id, userId, userRole)) {
+        throw new Error('Forbidden: You do not have permission to delete this reminder.');
+      }
+    }
     this.data.reminders.splice(index, 1);
     this.saveToFile();
 
-    // Delete from Cloud Firestore and await
     await firestoreRest.deleteDoc('reminders', id).catch(() => {});
 
     return true;
@@ -2003,8 +2197,8 @@ class DatabaseService {
 
     const totalPending = Math.max(0, Math.round((totalGiven - totalReturned) * 100) / 100);
     let peopleList = this.data.people;
-    if (userId && userRole !== 'admin') {
-      peopleList = peopleList.filter(p => p.user_id === userId);
+    if (userRole !== 'admin') {
+      peopleList = userId ? peopleList.filter(p => p.user_id === userId) : [];
     }
     const enrichedPeople = peopleList.map(p => this.enrichPerson(p));
     const activeBorrowers = enrichedPeople.filter(p => (p.remaining_balance || 0) > 0);
@@ -2065,14 +2259,14 @@ class DatabaseService {
       });
     }
 
-    const recentTransactions = this.getTransactions({}).slice(0, 7);
+    const recentTransactions = activeTransactions.slice(0, 7);
     const topDebtors = activeBorrowers.sort((a, b) => (b.remaining_balance || 0) - (a.remaining_balance || 0)).slice(0, 5);
 
     return {
       total_given: totalGiven,
       total_returned: totalReturned,
       total_pending: totalPending,
-      people_count: this.data.people.length,
+      people_count: peopleList.length,
       active_borrowers_count: activeBorrowers.length,
       this_month: {
         month: curMonth,
@@ -2101,11 +2295,11 @@ class DatabaseService {
     };
   }
 
-  public getMonthlyAnalytics(year?: number, month?: number): MonthlyAnalytics {
+  public getMonthlyAnalytics(year?: number, month?: number, userId?: string, userRole?: string): MonthlyAnalytics {
     const now = new Date();
     const curYear = year || now.getFullYear();
     const curMonth = month || (now.getMonth() + 1);
-    const txs = this.getTransactions({ year: curYear, month: curMonth });
+    const txs = this.getTransactions({ year: curYear, month: curMonth }, userId, userRole);
     let totalGiven = 0;
     let totalReturned = 0;
 
@@ -2163,9 +2357,8 @@ class DatabaseService {
     };
   }
 
-  public getWeeklySummary(weekOffset: number = 0) {
+  public getWeeklySummary(weekOffset: number = 0, userId?: string, userRole?: string) {
     const now = new Date();
-    // Calculate Monday 00:00:00 to Sunday 23:59:59
     const dayOfWeek = now.getDay();
     const distanceToMonday = (dayOfWeek + 6) % 7;
     const targetMonday = new Date(now);
@@ -2179,7 +2372,7 @@ class DatabaseService {
     const startStr = targetMonday.toISOString().split('T')[0];
     const endStr = targetSunday.toISOString().split('T')[0];
 
-    const allTxs = this.getTransactions({});
+    const allTxs = this.getTransactions({}, userId, userRole);
     const weeklyTxs = allTxs.filter(t => (t.transaction_date || '') >= startStr && (t.transaction_date || '') <= endStr);
 
     let totalGiven = 0;
@@ -2207,7 +2400,7 @@ class DatabaseService {
       else entry.returned += amt;
     }
 
-    const shoppingSpends: any[] = Array.isArray(this.data.shopping_spends) ? this.data.shopping_spends : [];
+    const shoppingSpends = this.getShoppingSpends(userId, userRole);
     const weeklyShopping = shoppingSpends.filter(s => s.date >= startStr && s.date <= endStr);
     let totalShopping = 0;
     const catMap: Record<string, number> = {};
@@ -2267,9 +2460,9 @@ class DatabaseService {
     };
   }
 
-  public getYearlyAnalytics(year?: number): YearlyAnalytics {
+  public getYearlyAnalytics(year?: number, userId?: string, userRole?: string): YearlyAnalytics {
     const curYear = year || new Date().getFullYear();
-    const yearTxs = this.getTransactions({ year: curYear });
+    const yearTxs = this.getTransactions({ year: curYear }, userId, userRole);
     let totalGiven = 0;
     let totalReturned = 0;
 
@@ -2324,13 +2517,13 @@ class DatabaseService {
     };
   }
 
-  public getFinancialYearAnalytics(financialYear?: string): FinancialYearAnalytics {
+  public getFinancialYearAnalytics(financialYear?: string, userId?: string, userRole?: string): FinancialYearAnalytics {
     const curFy = financialYear || calculateFinancialYear(new Date().toISOString().split('T')[0]).fy;
     const parts = curFy.replace('FY ', '').split('-');
     const startYear = parseInt(parts[0], 10);
     const endYear = startYear + 1;
 
-    const fyTxs = this.getTransactions({ financial_year: curFy });
+    const fyTxs = this.getTransactions({ financial_year: curFy }, userId, userRole);
     let totalGiven = 0;
     let totalReturned = 0;
 
@@ -2386,7 +2579,7 @@ class DatabaseService {
     };
   }
 
-  public getAvailableYearsAndFys(): { years: number[]; financial_years: string[] } {
+  public getAvailableYearsAndFys(userId?: string, userRole?: string): { years: number[]; financial_years: string[] } {
     const yearsSet = new Set<number>();
     const fySet = new Set<string>();
 
@@ -2394,7 +2587,11 @@ class DatabaseService {
     yearsSet.add(2026);
     yearsSet.add(2025);
 
-    for (const t of this.data.transactions) {
+    const scopedTxs = (userId !== undefined || userRole !== undefined)
+      ? this.getTransactions({}, userId, userRole)
+      : this.data.transactions;
+
+    for (const t of scopedTxs) {
       if (t.year) yearsSet.add(t.year);
       if (t.financial_year) fySet.add(t.financial_year);
     }
@@ -2411,48 +2608,75 @@ class DatabaseService {
   }
 
   // --- Export & Backup ---
-  public exportBackup(): BackupData {
-    const primaryUser = this.data.users[0];
+  public exportBackup(userId?: string, userRole?: string): BackupData {
+    const isAdmin = userRole === 'admin';
+    const owner = userId ? this.data.users.find(u => u.id === userId) : this.data.users[0];
+    const people = (isAdmin || (!userId && !userRole))
+      ? this.data.people
+      : this.data.people.filter(p => p.user_id === userId);
+    const transactions = (isAdmin || (!userId && !userRole))
+      ? this.data.transactions
+      : this.data.transactions.filter(t => t.user_id === userId);
+    const reminders = (isAdmin || (!userId && !userRole))
+      ? this.data.reminders
+      : this.data.reminders.filter(r => r.user_id === userId);
+
     return {
       version: '1.0.0',
       export_date: new Date().toISOString(),
       user: {
-        email: primaryUser?.email || 'Financial@free.com',
-        account_number: primaryUser ? this.ensureAccountNumber(primaryUser) : undefined
+        email: owner?.email || 'Financial@free.com',
+        account_number: owner ? this.ensureAccountNumber(owner) : undefined
       },
-      people: this.data.people,
-      transactions: this.data.transactions,
-      reminders: this.data.reminders
+      people,
+      transactions,
+      reminders
     };
   }
 
-  public exportAllData(): BackupData {
-    return this.exportBackup();
+  public exportAllData(userId?: string, userRole?: string): BackupData {
+    return this.exportBackup(userId, userRole);
   }
 
-  public async importBackup(payload: BackupData): Promise<{ success: boolean; peopleCount: number; txCount: number }> {
+  public async importBackup(payload: BackupData, userId?: string, userRole?: string): Promise<{ success: boolean; peopleCount: number; txCount: number }> {
     if (!payload.people || !Array.isArray(payload.people) || !payload.transactions || !Array.isArray(payload.transactions)) {
       throw new Error('Invalid backup file structure: missing people or transactions arrays.');
     }
 
-    this.data.people = payload.people;
-    this.data.transactions = payload.transactions;
-    this.data.reminders = payload.reminders || [];
-    this.saveToFile();
+    const isAdmin = userRole === 'admin' || (!userId && !userRole);
+    const importedPeople = userId && !isAdmin
+      ? payload.people.map(p => ({ ...p, user_id: userId }))
+      : payload.people;
+    const importedTxs = userId && !isAdmin
+      ? payload.transactions.map(t => ({ ...t, user_id: userId }))
+      : payload.transactions;
+    const importedReminders = userId && !isAdmin
+      ? (payload.reminders || []).map(r => ({ ...r, user_id: userId }))
+      : (payload.reminders || []);
 
-    // Push all imported items to Firestore
+    if (isAdmin) {
+      this.data.people = importedPeople;
+      this.data.transactions = importedTxs;
+      this.data.reminders = importedReminders;
+    } else {
+      this.data.people = [...this.data.people.filter(p => p.user_id !== userId), ...importedPeople];
+      this.data.transactions = [...this.data.transactions.filter(t => t.user_id !== userId), ...importedTxs];
+      this.data.reminders = [...this.data.reminders.filter(r => r.user_id !== userId), ...importedReminders];
+    }
+
+    this.saveToFile();
     await this.pushAllToFirestore();
 
     return {
       success: true,
-      peopleCount: payload.people.length,
-      txCount: payload.transactions.length
+      peopleCount: importedPeople.length,
+      txCount: importedTxs.length
     };
   }
 
-  public importAllData(payload: BackupData): { success: boolean; message?: string } {
+  public importAllData(payload: BackupData, userId?: string, userRole?: string): { success: boolean; message?: string } {
     try {
-      this.importBackup(payload).catch(() => {});
+      this.importBackup(payload, userId, userRole).catch(() => {});
       return { success: true };
     } catch (e: any) {
       return { success: false, message: e.message };
@@ -2475,7 +2699,7 @@ class DatabaseService {
    * Pushes a full serialized snapshot of people, transactions, and reminders
    * to Firestore 'backups' collection under 'latest_backup' and 'backup_<timestamp>'
    */
-  public async pushCloudBackup(): Promise<{
+  public async pushCloudBackup(userId?: string, userRole?: string): Promise<{
     success: boolean;
     timestamp: string;
     peopleCount: number;
@@ -2485,9 +2709,13 @@ class DatabaseService {
     totalReturned: number;
   }> {
     const timestamp = new Date().toISOString();
-    const people = this.getPeople();
-    const transactions = this.getTransactions({});
-    const reminders = this.getReminders();
+    const isAdmin = userRole === 'admin' || (!userId && !userRole);
+    const people = isAdmin ? this.getPeople(undefined, undefined, undefined, userId, 'admin') : this.getPeople(undefined, undefined, undefined, userId, userRole);
+    const transactions = isAdmin ? this.getTransactions({}, userId, 'admin') : this.getTransactions({}, userId, userRole);
+    const reminders = isAdmin ? this.getReminders(userId, 'admin') : this.getReminders(userId, userRole);
+    const shoppingSpends = isAdmin ? this.getShoppingSpends(undefined, 'admin') : this.getShoppingSpends(userId, userRole);
+    const docId = userId && !isAdmin ? `user_backup_${userId}` : 'latest_backup';
+    const owner = userId ? this.data.users.find(u => u.id === userId) : this.data.users[0];
 
     const totalGiven = transactions
       .filter(t => t.transaction_type === 'given')
@@ -2497,14 +2725,15 @@ class DatabaseService {
       .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
     const snapshotPayload = {
-      id: 'latest_backup',
+      id: docId,
+      user_id: userId || undefined,
       version: '2.0',
       created_at: timestamp,
       updated_at: timestamp,
       people_count: people.length,
       tx_count: transactions.length,
       reminder_count: reminders.length,
-      shopping_count: (this.data.shopping_spends || []).length,
+      shopping_count: shoppingSpends.length,
       total_given: totalGiven,
       total_returned: totalReturned,
       people_preview: people.slice(0, 10).map(p => ({ id: p.id, name: p.full_name, balance: p.remaining_balance })),
@@ -2512,36 +2741,35 @@ class DatabaseService {
         version: '2.0',
         export_date: timestamp,
         user: {
-          email: this.data.users[0]?.email || 'Financial@free.com',
-          account_number: this.data.users[0] ? this.ensureAccountNumber(this.data.users[0]) : undefined
+          email: owner?.email || 'Financial@free.com',
+          account_number: owner ? this.ensureAccountNumber(owner) : undefined
         },
         people,
         transactions,
         reminders,
-        shopping_spends: this.data.shopping_spends || []
+        shopping_spends: shoppingSpends
       })
     };
 
-    // 1. Write to Firestore 'backups' collection under 'latest_backup'
     try {
-      await firestoreRest.setDoc('backups', 'latest_backup', snapshotPayload);
-      // Also store timestamped historical snapshot in Firestore
-      const historyId = `backup_${Date.now()}`;
-      await firestoreRest.setDoc('backups', historyId, {
-        ...snapshotPayload,
-        id: historyId
-      }).catch(() => {});
+      await firestoreRest.setDoc('backups', docId, snapshotPayload);
+      if (isAdmin) {
+        const historyId = `backup_${Date.now()}`;
+        await firestoreRest.setDoc('backups', historyId, {
+          ...snapshotPayload,
+          id: historyId
+        }).catch(() => {});
+      }
     } catch (err: any) {
       console.warn('Firestore cloud backup push notice:', err.message || err);
     }
 
-    // 2. Also ensure latest backup is preserved on server filesystem as fallback
     try {
-      const backupDir = path.join(process.cwd(), 'data', 'backups');
+      const backupDir = resolveBackupDir();
       if (!fs.existsSync(backupDir)) {
         fs.mkdirSync(backupDir, { recursive: true });
       }
-      fs.writeFileSync(path.join(backupDir, 'latest_backup.json'), JSON.stringify(snapshotPayload, null, 2));
+      fs.writeFileSync(path.join(backupDir, `${docId}.json`), JSON.stringify(snapshotPayload, null, 2));
     } catch {
       // ignore
     }
@@ -2557,10 +2785,7 @@ class DatabaseService {
     };
   }
 
-  /**
-   * Fetch current cloud backup status from Firestore
-   */
-  public async getCloudBackupStatus(): Promise<{
+  public async getCloudBackupStatus(userId?: string, userRole?: string): Promise<{
     hasBackup: boolean;
     timestamp?: string;
     peopleCount: number;
@@ -2570,9 +2795,14 @@ class DatabaseService {
     totalReturned?: number;
     provider: string;
   }> {
+    const isAdmin = userRole === 'admin';
+    const docId = userId && !isAdmin ? `user_backup_${userId}` : 'latest_backup';
+    const scopedPeople = this.getPeople(undefined, undefined, undefined, userId, userRole);
+    const scopedTxs = this.getTransactions({}, userId, userRole);
+    const scopedReminders = this.getReminders(userId, userRole);
+
     try {
-      // Try Firestore first
-      const doc = await firestoreRest.getDoc('backups', 'latest_backup');
+      const doc = await firestoreRest.getDoc('backups', docId);
       if (doc && (doc.created_at || doc.updated_at)) {
         return {
           hasBackup: true,
@@ -2589,9 +2819,8 @@ class DatabaseService {
       console.warn('Could not read Firestore backup status:', e.message);
     }
 
-    // Fallback to local snapshot file if exists
     try {
-      const filePath = path.join(process.cwd(), 'data', 'backups', 'latest_backup.json');
+      const filePath = path.join(resolveBackupDir(), `${docId}.json`);
       if (fs.existsSync(filePath)) {
         const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
         return {
@@ -2611,17 +2840,14 @@ class DatabaseService {
 
     return {
       hasBackup: false,
-      peopleCount: this.data.people.length,
-      txCount: this.data.transactions.length,
-      reminderCount: this.data.reminders.length,
+      peopleCount: scopedPeople.length,
+      txCount: scopedTxs.length,
+      reminderCount: scopedReminders.length,
       provider: 'Google Cloud Firestore'
     };
   }
 
-  /**
-   * Restore from Cloud Backup in Firestore
-   */
-  public async restoreFromCloudBackup(): Promise<{
+  public async restoreFromCloudBackup(userId?: string, userRole?: string): Promise<{
     success: boolean;
     restoredPeopleCount: number;
     restoredTxCount: number;
@@ -2632,12 +2858,13 @@ class DatabaseService {
     transactions: Transaction[];
     reminders: Reminder[];
   }> {
+    const isAdmin = userRole === 'admin';
+    const docId = userId && !isAdmin ? `user_backup_${userId}` : 'latest_backup';
     let payload: BackupData | null = null;
     let backupTimestamp = new Date().toISOString();
 
-    // 1. Try reading latest_backup from Firestore
     try {
-      const doc = await firestoreRest.getDoc('backups', 'latest_backup');
+      const doc = await firestoreRest.getDoc('backups', docId);
       if (doc) {
         if (doc.created_at) backupTimestamp = doc.created_at;
         if (doc.data_json) {
@@ -2657,8 +2884,7 @@ class DatabaseService {
       console.warn('Firestore backup read failed:', e.message);
     }
 
-    // 2. If no backup doc, check Firestore individual collections directly (/people, /transactions, /reminders)
-    if (!payload) {
+    if (!payload && isAdmin) {
       try {
         const cloudPeople = (await firestoreRest.getCollection('people')) as Person[];
         const cloudTransactions = (await firestoreRest.getCollection('transactions')) as Transaction[];
@@ -2679,10 +2905,9 @@ class DatabaseService {
       }
     }
 
-    // 3. Fallback to local backup snapshot file if Firestore had nothing
     if (!payload) {
       try {
-        const filePath = path.join(process.cwd(), 'data', 'backups', 'latest_backup.json');
+        const filePath = path.join(resolveBackupDir(), `${docId}.json`);
         if (fs.existsSync(filePath)) {
           const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
           if (parsed.data_json) {
@@ -2699,28 +2924,39 @@ class DatabaseService {
       throw new Error('No cloud backup found to restore. Please perform a cloud backup first.');
     }
 
-    // Apply restore to database
-    this.data.people = payload.people || [];
-    this.data.transactions = payload.transactions || [];
-    this.data.reminders = payload.reminders || [];
-    if (payload.shopping_spends && Array.isArray(payload.shopping_spends)) {
-      this.data.shopping_spends = payload.shopping_spends;
+    if (isAdmin) {
+      this.data.people = payload.people || [];
+      this.data.transactions = payload.transactions || [];
+      this.data.reminders = payload.reminders || [];
+      if (payload.shopping_spends && Array.isArray(payload.shopping_spends)) {
+        this.data.shopping_spends = payload.shopping_spends;
+      }
+    } else if (userId) {
+      const taggedPeople = (payload.people || []).map(p => ({ ...p, user_id: userId }));
+      const taggedTxs = (payload.transactions || []).map(t => ({ ...t, user_id: userId }));
+      const taggedRems = (payload.reminders || []).map(r => ({ ...r, user_id: userId }));
+      this.data.people = [...this.data.people.filter(p => p.user_id !== userId), ...taggedPeople];
+      this.data.transactions = [...this.data.transactions.filter(t => t.user_id !== userId), ...taggedTxs];
+      this.data.reminders = [...this.data.reminders.filter(r => r.user_id !== userId), ...taggedRems];
     }
-    this.saveToFile();
 
-    // Mirror all restored records back to Firestore documents
+    this.saveToFile();
     await this.pushAllToFirestore().catch(() => {});
+
+    const restoredPeople = this.getPeople(undefined, undefined, undefined, userId, userRole);
+    const restoredTxs = this.getTransactions({}, userId, userRole);
+    const restoredRems = this.getReminders(userId, userRole);
 
     return {
       success: true,
-      restoredPeopleCount: this.data.people.length,
-      restoredTxCount: this.data.transactions.length,
-      restoredReminderCount: this.data.reminders.length,
+      restoredPeopleCount: restoredPeople.length,
+      restoredTxCount: restoredTxs.length,
+      restoredReminderCount: restoredRems.length,
       timestamp: backupTimestamp,
-      message: `Successfully restored ${this.data.people.length} contacts and ${this.data.transactions.length} transactions from cloud backup.`,
-      people: this.getPeople(),
-      transactions: this.getTransactions({}),
-      reminders: this.getReminders()
+      message: `Successfully restored ${restoredPeople.length} contacts and ${restoredTxs.length} transactions from cloud backup.`,
+      people: restoredPeople,
+      transactions: restoredTxs,
+      reminders: restoredRems
     };
   }
 
@@ -2730,23 +2966,30 @@ class DatabaseService {
     return { success: true, message: 'Database reset successfully' };
   }
 
-  public getRawDataForAI(): { people: Person[]; transactions: Transaction[]; summary: DashboardSummary } {
+  public getRawDataForAI(userId?: string, userRole?: string): { people: Person[]; transactions: Transaction[]; summary: DashboardSummary } {
     return {
-      people: this.getPeople(),
-      transactions: this.getTransactions({}),
-      summary: this.getDashboardSummary()
+      people: this.getPeople(undefined, undefined, undefined, userId, userRole),
+      transactions: this.getTransactions({}, userId, userRole),
+      summary: this.getDashboardSummary(userId, userRole)
     };
   }
 
-  public getStatus(): { isCloudSynced: boolean; peopleCount: number; txCount: number } {
+  public getStatus(userId?: string, userRole?: string): { isCloudSynced: boolean; peopleCount: number; txCount: number } {
+    if (userRole === 'admin' || (!userId && !userRole)) {
+      return {
+        isCloudSynced: this.isCloudSynced,
+        peopleCount: this.data.people.length,
+        txCount: this.data.transactions.length
+      };
+    }
     return {
       isCloudSynced: this.isCloudSynced,
-      peopleCount: this.data.people.length,
-      txCount: this.data.transactions.length
+      peopleCount: this.getPeople(undefined, undefined, undefined, userId, userRole).length,
+      txCount: this.getTransactions({}, userId, userRole).length
     };
   }
 
-  public getIntegrityReport(): {
+  public getIntegrityReport(userId?: string, userRole?: string): {
     serverPeopleCount: number;
     serverTxCount: number;
     serverReminderCount: number;
@@ -2755,19 +2998,21 @@ class DatabaseService {
     isCloudSynced: boolean;
     timestamp: string;
   } {
-    const enriched = this.data.people.map(p => this.enrichPerson(p));
+    const scopedPeople = this.getPeople(undefined, undefined, undefined, userId, userRole);
+    const scopedTxs = this.getTransactions({}, userId, userRole);
+    const scopedReminders = this.getReminders(userId, userRole);
     return {
-      serverPeopleCount: this.data.people.length,
-      serverTxCount: this.data.transactions.length,
-      serverReminderCount: this.data.reminders.length,
-      serverPeople: enriched.map(p => ({
+      serverPeopleCount: scopedPeople.length,
+      serverTxCount: scopedTxs.length,
+      serverReminderCount: scopedReminders.length,
+      serverPeople: scopedPeople.map(p => ({
         id: p.id,
         full_name: p.full_name,
         phone: p.phone,
         updated_at: p.updated_at || p.created_at,
         remaining_balance: p.remaining_balance || 0
       })),
-      serverTransactions: this.data.transactions.map(t => ({
+      serverTransactions: scopedTxs.map(t => ({
         id: t.id,
         person_id: t.person_id,
         amount: t.amount,
@@ -2785,7 +3030,7 @@ class DatabaseService {
     localPeople?: Person[];
     localTransactions?: Transaction[];
     localReminders?: Reminder[];
-  }): Promise<{
+  }, userId?: string, userRole?: string): Promise<{
     success: boolean;
     actionTaken: string;
     peopleCount: number;
@@ -2794,21 +3039,34 @@ class DatabaseService {
     transactions: Transaction[];
     reminders: Reminder[];
   }> {
+    const isAdmin = userRole === 'admin';
     const { action, localPeople = [], localTransactions = [], localReminders = [] } = payload;
 
+    const tagPerson = (lp: Person): Person => (userId && !isAdmin ? { ...lp, user_id: userId } : { ...lp, user_id: lp.user_id || userId });
+    const tagTx = (lt: Transaction): Transaction => (userId && !isAdmin ? { ...lt, user_id: userId } : { ...lt, user_id: lt.user_id || userId });
+    const tagRem = (lr: Reminder): Reminder => (userId && !isAdmin ? { ...lr, user_id: userId } : { ...lr, user_id: lr.user_id || userId });
+
     if (action === 'push_local') {
-      this.data.people = localPeople;
-      this.data.transactions = localTransactions;
-      this.data.reminders = localReminders;
+      if (isAdmin) {
+        this.data.people = localPeople.map(tagPerson);
+        this.data.transactions = localTransactions.map(tagTx);
+        this.data.reminders = localReminders.map(tagRem);
+      } else if (userId) {
+        this.data.people = [...this.data.people.filter(p => p.user_id !== userId), ...localPeople.map(tagPerson)];
+        this.data.transactions = [...this.data.transactions.filter(t => t.user_id !== userId), ...localTransactions.map(tagTx)];
+        this.data.reminders = [...this.data.reminders.filter(r => r.user_id !== userId), ...localReminders.map(tagRem)];
+      }
     } else if (action === 'merge') {
-      // 1. Merge People
-      for (const lp of localPeople) {
-        if (!lp.full_name) continue;
+      for (const lpRaw of localPeople) {
+        if (!lpRaw.full_name) continue;
+        const lp = tagPerson(lpRaw);
         const cleanName = lp.full_name.trim().toLowerCase();
         const cleanPhone = (lp.phone || '').trim();
         const existingIdx = this.data.people.findIndex(p =>
-          p.id === lp.id ||
-          (p.full_name.trim().toLowerCase() === cleanName && (!cleanPhone || !p.phone || p.phone.trim() === cleanPhone))
+          (isAdmin || p.user_id === userId) && (
+            p.id === lp.id ||
+            (p.full_name.trim().toLowerCase() === cleanName && (!cleanPhone || !p.phone || p.phone.trim() === cleanPhone))
+          )
         );
         if (existingIdx === -1) {
           this.data.people.push(lp);
@@ -2821,10 +3079,10 @@ class DatabaseService {
         }
       }
 
-      // 2. Merge Transactions
-      for (const lt of localTransactions) {
-        if (!lt.id || !lt.person_id) continue;
-        const existingIdx = this.data.transactions.findIndex(t => t.id === lt.id);
+      for (const ltRaw of localTransactions) {
+        if (!ltRaw.id || !ltRaw.person_id) continue;
+        const lt = tagTx(ltRaw);
+        const existingIdx = this.data.transactions.findIndex(t => t.id === lt.id && (isAdmin || t.user_id === userId));
         if (existingIdx === -1) {
           this.data.transactions.push(lt);
         } else {
@@ -2836,10 +3094,10 @@ class DatabaseService {
         }
       }
 
-      // 3. Merge Reminders
-      for (const lr of localReminders) {
-        if (!lr.id) continue;
-        const existingIdx = this.data.reminders.findIndex(r => r.id === lr.id);
+      for (const lrRaw of localReminders) {
+        if (!lrRaw.id) continue;
+        const lr = tagRem(lrRaw);
+        const existingIdx = this.data.reminders.findIndex(r => r.id === lr.id && (isAdmin || r.user_id === userId));
         if (existingIdx === -1) {
           this.data.reminders.push(lr);
         } else {
@@ -2849,28 +3107,29 @@ class DatabaseService {
     }
 
     this.saveToFile();
-
-    // Push all to Firestore to ensure permanent cloud synchronization
     await this.pushAllToFirestore().catch(() => {});
+
+    const scopedPeople = this.getPeople(undefined, undefined, undefined, userId, userRole);
+    const scopedTxs = this.getTransactions({}, userId, userRole);
+    const scopedReminders = this.getReminders(userId, userRole);
 
     return {
       success: true,
       actionTaken: action,
-      peopleCount: this.data.people.length,
-      txCount: this.data.transactions.length,
-      people: this.getPeople(),
-      transactions: this.getTransactions({}),
-      reminders: this.getReminders()
+      peopleCount: scopedPeople.length,
+      txCount: scopedTxs.length,
+      people: scopedPeople,
+      transactions: scopedTxs,
+      reminders: scopedReminders
     };
   }
 
   // ================= SHOPPING & GROCERIES METHODS =================
-  public getShoppingSpends(userId?: string): any[] {
+  public getShoppingSpends(userId?: string, userRole?: string): any[] {
     const list = Array.isArray(this.data.shopping_spends) ? this.data.shopping_spends : [];
-    if (userId) {
-      return list.filter(s => !s.user_id || s.user_id === userId);
-    }
-    return list;
+    if (userRole === 'admin') return list;
+    if (!userId) return [];
+    return list.filter(s => s.user_id === userId);
   }
 
   public saveShoppingSpend(userId: string, spend: any): any {
@@ -2906,14 +3165,15 @@ class DatabaseService {
 
     const existingIdx = this.data.shopping_spends.findIndex(s => s.id === newSpend.id);
     if (existingIdx !== -1) {
+      if (this.data.shopping_spends[existingIdx].user_id !== userId) {
+        throw new Error('Forbidden: You do not have permission to modify this spend entry.');
+      }
       this.data.shopping_spends[existingIdx] = { ...this.data.shopping_spends[existingIdx], ...newSpend };
     } else {
       this.data.shopping_spends.unshift(newSpend);
     }
 
     this.saveToFile();
-
-    // Immediately persist to Cloud Firestore for permanent cross-session safety
     firestoreRest.setDoc('shopping', newSpend.id, newSpend).catch((err) => {
       console.warn('Firestore setDoc notice for shopping spend:', err.message || err);
     });
@@ -2934,15 +3194,15 @@ class DatabaseService {
       const item = {
         ...spend,
         id,
-        user_id: userId || spend.user_id,
+        user_id: userId,
         updated_at: new Date().toISOString()
       };
       if (existingIdx !== -1) {
+        if (this.data.shopping_spends[existingIdx].user_id !== userId) continue;
         this.data.shopping_spends[existingIdx] = { ...this.data.shopping_spends[existingIdx], ...item };
       } else {
         this.data.shopping_spends.push(item);
       }
-      // Push each to Cloud Firestore
       firestoreRest.setDoc('shopping', id, item).catch(() => {});
     }
 
@@ -2950,16 +3210,18 @@ class DatabaseService {
     return this.getShoppingSpends(userId);
   }
 
-  public deleteShoppingSpend(userId: string, spendId: string): boolean {
+  public deleteShoppingSpend(userId: string, spendId: string, userRole?: string): boolean {
     if (!this.data.shopping_spends) return false;
-    const initialLen = this.data.shopping_spends.length;
-    this.data.shopping_spends = this.data.shopping_spends.filter(s => s.id !== spendId);
-    if (this.data.shopping_spends.length !== initialLen) {
-      this.saveToFile();
-      firestoreRest.deleteDoc('shopping', spendId).catch(() => {});
-      return true;
+    const idx = this.data.shopping_spends.findIndex(s => s.id === spendId);
+    if (idx === -1) return false;
+    const target = this.data.shopping_spends[idx];
+    if (userRole !== 'admin' && target.user_id !== userId) {
+      throw new Error('Forbidden: You do not have permission to delete this spend entry.');
     }
-    return false;
+    this.data.shopping_spends.splice(idx, 1);
+    this.saveToFile();
+    firestoreRest.deleteDoc('shopping', spendId).catch(() => {});
+    return true;
   }
 
   // ================= PUBLIC SHARE LINK (SANITIZED & EXPIRING) =================
@@ -2971,6 +3233,7 @@ class DatabaseService {
 
   public createPublicShare(data: {
     userId?: string;
+    userRole?: string;
     kind?: PublicShareKind;
     personId?: string;
     personName: string;
@@ -2987,6 +3250,14 @@ class DatabaseService {
   }): { shareId: string; shareUrl: string; data: PublicShareRecord } {
     if (!this.data.public_shares) {
       this.data.public_shares = [];
+    }
+
+    if (data.personId) {
+      const person = this.data.people.find(p => p.id === data.personId);
+      if (!person) throw new Error('Person not found.');
+      if (!this.canAccessRecord(person.user_id, data.userId, data.userRole)) {
+        throw new Error('Forbidden: You do not have permission to share this contact ledger.');
+      }
     }
 
     const shareId = crypto.randomBytes(6).toString('hex');
@@ -3067,7 +3338,6 @@ class DatabaseService {
       };
     }
 
-    // Refresh live ledger totals only for the exact linked personId snapshot
     if (found.kind === 'ledger' && found.personId) {
       const livePerson = (this.data.people || []).find(p => p.id === found.personId);
       if (livePerson) {
@@ -3143,6 +3413,14 @@ class DatabaseService {
     this.expireStalePaymentRequests();
     if (!this.data.payment_requests) this.data.payment_requests = [];
 
+    if (payload.personId) {
+      const person = this.data.people.find(p => p.id === payload.personId);
+      if (!person) throw new Error('Selected person does not exist.');
+      if (!this.canAccessRecord(person.user_id, user.id, user.role)) {
+        throw new Error('Forbidden: You do not have permission to create a payment request for this contact.');
+      }
+    }
+
     if (payload.idempotencyKey) {
       const existing = this.data.payment_requests.find(
         r => r.user_id === user.id && r.idempotency_key === payload.idempotencyKey
@@ -3169,6 +3447,7 @@ class DatabaseService {
 
     const shareCreated = this.createPublicShare({
       userId: user.id,
+      userRole: user.role,
       kind: 'payment_request',
       personId: payload.personId,
       personName: recipientName,

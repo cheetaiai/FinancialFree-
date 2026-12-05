@@ -2,7 +2,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { db } from './db';
 import { firestoreRest, firebaseConfig } from './firestore';
 import {
@@ -15,77 +15,152 @@ import {
   suggestTransactionCategoryAndPurpose
 } from './gemini';
 
-const app = express();
-const apiRouter = express.Router();
-
 const RELEASE_VERSION = '6.5.0';
 const RELEASE_VERSION_CODE = 60500;
 
-// Serve Digital Asset Links for verified Android App Links on both dev and prod
-app.get('/.well-known/assetlinks.json', (req: Request, res: Response) => {
-  const candidates = [
-    path.resolve(process.cwd(), 'public', '.well-known', 'assetlinks.json'),
-    path.resolve(process.cwd(), 'dist', '.well-known', 'assetlinks.json')
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) {
-      res.setHeader('Content-Type', 'application/json');
-      res.setHeader('Cache-Control', 'public, max-age=300');
-      return res.sendFile(p);
+function isOriginAllowed(origin: string | undefined): boolean {
+  if (!origin) return true; // native Android/curl/server-to-server
+  if (origin === 'null' || origin === 'capacitor://localhost' || origin === 'ionic://localhost') return true;
+  try {
+    const u = new URL(origin);
+    const host = u.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return true;
+    if (host.endsWith('.vercel.app') || host.endsWith('.run.app') || host.endsWith('.aistudio.google.com')) return true;
+    const customDomain = (process.env.VITE_CUSTOM_APP_DOMAIN || process.env.APP_URL || '').trim();
+    if (customDomain) {
+      try {
+        const customHost = new URL(customDomain.startsWith('http') ? customDomain : `https://${customDomain}`).hostname.toLowerCase();
+        if (host === customHost) return true;
+      } catch {}
     }
+  } catch {
+    return false;
   }
-  return res.status(404).json({ error: 'Digital asset links manifest not configured.' });
-});
-
-// CORS and Preflight
-app.use((req: Request, res: Response, next: NextFunction) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
-  if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
-  }
-  next();
-});
-
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
-
-function extractOptionalUser(req: Request) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.split(' ')[1];
-  return db.verifyToken(token);
+  return false;
 }
 
-// Auth Middleware
-function requireAuth(req: Request, res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Unauthorized: Session missing or expired. Please log in.' });
+function handleRouteError(res: Response, error: any, fallbackMessage: string, defaultStatus: number = 400) {
+  const msg = error?.message || fallbackMessage;
+  if (msg.includes('Forbidden')) {
+    return res.status(403).json({ error: msg });
   }
-
-  const token = authHeader.split(' ')[1];
-  const user = db.verifyToken(token);
-  if (!user) {
-    return res.status(401).json({ error: 'Unauthorized: Session has expired. Please log in again.' });
+  if (msg.toLowerCase().includes('not found') || msg.toLowerCase().includes('does not exist')) {
+    return res.status(404).json({ error: msg });
   }
-
-  (req as any).user = user;
-  (req as any).token = token;
-  next();
+  return res.status(defaultStatus).json({ error: msg });
 }
 
-// Admin Authorization Middleware
-function requireAdmin(req: Request, res: Response, next: NextFunction) {
-  requireAuth(req, res, () => {
-    const user = (req as any).user;
-    if (!user || user.role !== 'admin') {
-      return res.status(403).json({ error: 'Forbidden: Administrator privileges required.' });
+export function createApp() {
+  const app = express();
+  const apiRouter = express.Router();
+  const rateStore = new Map<string, { count: number; resetAt: number }>();
+
+  // Serve Digital Asset Links for verified Android App Links on both dev and prod
+  app.get('/.well-known/assetlinks.json', (req: Request, res: Response) => {
+    const candidates = [
+      path.resolve(process.cwd(), 'public', '.well-known', 'assetlinks.json'),
+      path.resolve(process.cwd(), 'dist', '.well-known', 'assetlinks.json')
+    ];
+    for (const p of candidates) {
+      if (fs.existsSync(p)) {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        return res.sendFile(p);
+      }
+    }
+    return res.status(404).json({ error: 'Digital asset links manifest not configured.' });
+  });
+
+  // Strict CORS Allowlist and Preflight
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    res.header('Vary', 'Origin');
+    if (origin) {
+      if (!isOriginAllowed(origin)) {
+        if (req.method === 'OPTIONS') {
+          return res.status(403).json({ error: 'CORS origin denied' });
+        }
+        return next();
+      }
+      res.header('Access-Control-Allow-Origin', origin);
+      res.header('Access-Control-Allow-Credentials', 'true');
+    }
+    res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
     }
     next();
   });
-}
+
+  app.use(express.json({ limit: '10mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+  // Sliding-window API rate limiter
+  apiRouter.use((req: Request, res: Response, next: NextFunction) => {
+    const enforceInTest = req.headers['x-test-ratelimit'] === '1';
+    if (process.env.NODE_ENV === 'test' && !enforceInTest) {
+      return next();
+    }
+    const clientIp = req.ip || (req.headers['x-forwarded-for'] as string) || 'unknown';
+    const isAuthEndpoint = req.path.startsWith('/auth/login') || req.path.startsWith('/auth/register') || req.path.startsWith('/auth/forgot-password') || req.path.startsWith('/auth/reset-password') || req.path.startsWith('/auth/claim-admin');
+    const bucketKey = `${clientIp}:${isAuthEndpoint ? 'auth' : 'api'}`;
+    const limit = isAuthEndpoint ? 20 : 120;
+    const windowMs = 60 * 1000;
+    const now = Date.now();
+    const existing = rateStore.get(bucketKey);
+
+    if (!existing || now > existing.resetAt) {
+      rateStore.set(bucketKey, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+    if (existing.count >= limit) {
+      const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      return res.status(429).json({
+        error: 'Too many requests. Please slow down and try again shortly.',
+        retryAfter: retryAfterSec
+      });
+    }
+    existing.count += 1;
+    next();
+  });
+
+  function extractOptionalUser(req: Request) {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+    const token = authHeader.split(' ')[1];
+    return db.verifyToken(token);
+  }
+
+  // Auth Middleware
+  function requireAuth(req: Request, res: Response, next: NextFunction) {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Unauthorized: Session missing or expired. Please log in.' });
+    }
+
+    const token = authHeader.split(' ')[1];
+    const user = db.verifyToken(token);
+    if (!user) {
+      return res.status(401).json({ error: 'Unauthorized: Session has expired. Please log in again.' });
+    }
+
+    (req as any).user = user;
+    (req as any).token = token;
+    next();
+  }
+
+  // Admin Authorization Middleware
+  function requireAdmin(req: Request, res: Response, next: NextFunction) {
+    requireAuth(req, res, () => {
+      const user = (req as any).user;
+      if (!user || user.role !== 'admin') {
+        return res.status(403).json({ error: 'Forbidden: Administrator privileges required.' });
+      }
+      next();
+    });
+  }
 
 // Health & Root check
 apiRouter.get('/', (req: Request, res: Response, next: NextFunction) => {
@@ -189,8 +264,8 @@ async function verifyHCaptcha(token?: string, remoteIp?: string): Promise<{ succ
     };
   }
 
-  // Handle known dev/test bypass tokens or development environment without secret
-  if (!HCAPTCHA_SECRET || token === '10000000-aaaa-bbbb-cccc-000000000001' || token === 'test-hcaptcha-token') {
+  // Handle known test bypass tokens strictly in test mode or local dev without secret
+  if ((process.env.NODE_ENV === 'test' && (token === '10000000-aaaa-bbbb-cccc-000000000001' || token === 'test-hcaptcha-token')) || !HCAPTCHA_SECRET) {
     return { success: true };
   }
 
@@ -298,6 +373,20 @@ apiRouter.get('/auth/admin-setup-status', (req: Request, res: Response) => {
     res.json(db.getAdminSetupStatus());
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to read admin setup status' });
+  }
+});
+
+apiRouter.post('/auth/claim-admin', (req: Request, res: Response) => {
+  try {
+    const { email, password } = req.body || {};
+    const result = db.claimInitialAdmin(email, password);
+    res.status(201).json(result);
+  } catch (error: any) {
+    const msg = error?.message || 'Failed to claim initial administrator setup';
+    if (msg.includes('ADMIN_ALREADY_CLAIMED')) {
+      return res.status(409).json({ error: msg });
+    }
+    res.status(400).json({ error: msg });
   }
 });
 
@@ -723,11 +812,12 @@ apiRouter.get('/people', requireAuth, (req: Request, res: Response) => {
 
 apiRouter.get('/people/:id', requireAuth, (req: Request, res: Response) => {
   try {
-    const data = db.getPersonById(req.params.id);
+    const user = (req as any).user;
+    const data = db.getPersonById(req.params.id, user?.id, user?.role);
     if (!data) return res.status(404).json({ error: 'Person not found' });
     res.json(data);
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Failed to fetch person details' });
+    return handleRouteError(res, error, 'Failed to fetch person details', 500);
   }
 });
 
@@ -737,31 +827,34 @@ apiRouter.post('/people', requireAuth, async (req: Request, res: Response) => {
     const person = await db.createPerson(req.body, userId);
     res.status(201).json(person);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to create person' });
+    return handleRouteError(res, error, 'Failed to create person', 400);
   }
 });
 
 apiRouter.put('/people/:id', requireAuth, async (req: Request, res: Response) => {
   try {
-    const updated = await db.updatePerson(req.params.id, req.body);
+    const user = (req as any).user;
+    const updated = await db.updatePerson(req.params.id, req.body, user?.id, user?.role);
     res.json(updated);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to update person' });
+    return handleRouteError(res, error, 'Failed to update person', 400);
   }
 });
 
 apiRouter.delete('/people/:id', requireAuth, async (req: Request, res: Response) => {
   try {
-    const result = await db.deletePerson(req.params.id);
+    const user = (req as any).user;
+    const result = await db.deletePerson(req.params.id, user?.id, user?.role);
     res.json(result);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to delete person' });
+    return handleRouteError(res, error, 'Failed to delete person', 400);
   }
 });
 
 apiRouter.post('/people/clear-all', requireAuth, async (req: Request, res: Response) => {
   try {
-    const result = await db.clearAllPeople();
+    const user = (req as any).user;
+    const result = await db.clearAllPeople(user?.id, user?.role);
     res.json(result);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to clear all people records' });
@@ -790,42 +883,45 @@ apiRouter.get('/transactions', requireAuth, (req: Request, res: Response) => {
 
 apiRouter.post('/transactions', requireAuth, async (req: Request, res: Response) => {
   try {
-    const userId = (req as any).user.id;
-    const tx = await db.createTransaction(req.body, userId);
+    const user = (req as any).user;
+    const tx = await db.createTransaction(req.body, user.id, user.role);
     res.status(201).json(tx);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to create transaction' });
+    return handleRouteError(res, error, 'Failed to create transaction', 400);
   }
 });
 
 apiRouter.put('/transactions/:id', requireAuth, async (req: Request, res: Response) => {
   try {
-    const updated = await db.updateTransaction(req.params.id, req.body);
+    const user = (req as any).user;
+    const updated = await db.updateTransaction(req.params.id, req.body, user?.id, user?.role);
     res.json(updated);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to update transaction' });
+    return handleRouteError(res, error, 'Failed to update transaction', 400);
   }
 });
 
 apiRouter.delete('/transactions/:id', requireAuth, async (req: Request, res: Response) => {
   try {
-    const result = await db.deleteTransaction(req.params.id);
+    const user = (req as any).user;
+    const result = await db.deleteTransaction(req.params.id, user?.id, user?.role);
     res.json(result);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to delete transaction' });
+    return handleRouteError(res, error, 'Failed to delete transaction', 400);
   }
 });
 
 apiRouter.post('/transactions/clear-all', requireAuth, async (req: Request, res: Response) => {
   try {
-    const result = await db.clearAllTransactions();
+    const user = (req as any).user;
+    const result = await db.clearAllTransactions(user?.id, user?.role);
     res.json(result);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to clear all transactions' });
   }
 });
 
-apiRouter.post('/admin/clean-orphaned', requireAuth, async (req: Request, res: Response) => {
+apiRouter.post('/admin/clean-orphaned', requireAdmin, async (req: Request, res: Response) => {
   try {
     const result = await db.purgeOrphanedRecords();
     res.json({ success: true, ...result });
@@ -847,9 +943,10 @@ apiRouter.get('/analytics/dashboard', requireAuth, (req: Request, res: Response)
 
 apiRouter.get('/analytics/monthly', requireAuth, (req: Request, res: Response) => {
   try {
+    const user = (req as any).user;
     const year = req.query.year ? Number(req.query.year) : new Date().getFullYear();
     const month = req.query.month ? Number(req.query.month) : (new Date().getMonth() + 1);
-    const analytics = db.getMonthlyAnalytics(year, month);
+    const analytics = db.getMonthlyAnalytics(year, month, user?.id, user?.role);
     res.json(analytics);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch monthly analytics' });
@@ -858,8 +955,9 @@ apiRouter.get('/analytics/monthly', requireAuth, (req: Request, res: Response) =
 
 apiRouter.get('/analytics/yearly', requireAuth, (req: Request, res: Response) => {
   try {
+    const user = (req as any).user;
     const year = req.query.year ? Number(req.query.year) : new Date().getFullYear();
-    const analytics = db.getYearlyAnalytics(year);
+    const analytics = db.getYearlyAnalytics(year, user?.id, user?.role);
     res.json(analytics);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch yearly analytics' });
@@ -868,8 +966,9 @@ apiRouter.get('/analytics/yearly', requireAuth, (req: Request, res: Response) =>
 
 apiRouter.get('/analytics/financial-year', requireAuth, (req: Request, res: Response) => {
   try {
+    const user = (req as any).user;
     const fy = req.query.fy as string | undefined;
-    const analytics = db.getFinancialYearAnalytics(fy);
+    const analytics = db.getFinancialYearAnalytics(fy, user?.id, user?.role);
     res.json(analytics);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch financial year analytics' });
@@ -878,8 +977,9 @@ apiRouter.get('/analytics/financial-year', requireAuth, (req: Request, res: Resp
 
 apiRouter.get('/analytics/financial-years', requireAuth, (req: Request, res: Response) => {
   try {
+    const user = (req as any).user;
     const fy = req.query.fy as string | undefined;
-    const analytics = db.getFinancialYearAnalytics(fy);
+    const analytics = db.getFinancialYearAnalytics(fy, user?.id, user?.role);
     res.json(analytics);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch financial year analytics' });
@@ -888,7 +988,8 @@ apiRouter.get('/analytics/financial-years', requireAuth, (req: Request, res: Res
 
 apiRouter.get('/analytics/periods', requireAuth, (req: Request, res: Response) => {
   try {
-    const periods = db.getAvailableYearsAndFys();
+    const user = (req as any).user;
+    const periods = db.getAvailableYearsAndFys(user?.id, user?.role);
     res.json(periods);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch periods' });
@@ -898,8 +999,9 @@ apiRouter.get('/analytics/periods', requireAuth, (req: Request, res: Response) =
 // ================= WEEKLY SUMMARY & EMAIL REPORT ROUTES =================
 apiRouter.get('/reports/weekly-summary', requireAuth, (req: Request, res: Response) => {
   try {
+    const user = (req as any).user;
     const weekOffset = parseInt(String(req.query.offset || '0'), 10) || 0;
-    const summary = db.getWeeklySummary(weekOffset);
+    const summary = db.getWeeklySummary(weekOffset, user?.id, user?.role);
     res.json(summary);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to generate weekly summary' });
@@ -911,7 +1013,7 @@ apiRouter.post('/reports/send-weekly-email', requireAuth, async (req: Request, r
     const user = (req as any).user;
     const recipientEmail = (req.body.recipientEmail || user?.email || 'startup.cheetaiaistudio.com@gmail.com').trim();
     const weekOffset = parseInt(String(req.body.offset || '0'), 10) || 0;
-    const summary = db.getWeeklySummary(weekOffset);
+    const summary = db.getWeeklySummary(weekOffset, user?.id, user?.role);
 
     const subject = `Weekly Financial Statement (Week ${summary.weekNumber}, ${summary.year}) — FinancialFree Pro`;
 
@@ -1007,7 +1109,6 @@ apiRouter.post('/reports/send-weekly-email', requireAuth, async (req: Request, r
 </html>
     `.trim();
 
-    // In server environment, log dispatch & return full preview payload
     console.log(`[Weekly Report Email Dispatched] Recipient: ${recipientEmail}, Subject: ${subject}`);
 
     res.json({
@@ -1028,7 +1129,8 @@ apiRouter.post('/reports/send-weekly-email', requireAuth, async (req: Request, r
 // ================= DATABASE & SYNC ROUTES =================
 apiRouter.get('/database/status', requireAuth, (req: Request, res: Response) => {
   try {
-    const status = db.getStatus();
+    const user = (req as any).user;
+    const status = db.getStatus(user?.id, user?.role);
     res.json({
       status: 'online',
       provider: 'Cloud Firestore & Local Mirror',
@@ -1043,10 +1145,11 @@ apiRouter.get('/database/status', requireAuth, (req: Request, res: Response) => 
   }
 });
 
-apiRouter.post('/database/sync', requireAuth, async (req: Request, res: Response) => {
+apiRouter.post('/database/sync', requireAdmin, async (req: Request, res: Response) => {
   try {
+    const user = (req as any).user;
     await db.pushAllToFirestore();
-    const status = db.getStatus();
+    const status = db.getStatus(user?.id, user?.role);
     res.json({
       success: true,
       message: 'Database successfully synchronized with Cloud Firestore.',
@@ -1061,7 +1164,8 @@ apiRouter.post('/database/sync', requireAuth, async (req: Request, res: Response
 
 apiRouter.get('/database/integrity-check', requireAuth, (req: Request, res: Response) => {
   try {
-    const report = db.getIntegrityReport();
+    const user = (req as any).user;
+    const report = db.getIntegrityReport(user?.id, user?.role);
     res.json(report);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to perform integrity check' });
@@ -1070,7 +1174,8 @@ apiRouter.get('/database/integrity-check', requireAuth, (req: Request, res: Resp
 
 apiRouter.post('/database/reconcile', requireAuth, async (req: Request, res: Response) => {
   try {
-    const result = await db.reconcileWithClient(req.body);
+    const user = (req as any).user;
+    const result = await db.reconcileWithClient(req.body, user?.id, user?.role);
     res.json(result);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to reconcile database state' });
@@ -1090,109 +1195,88 @@ apiRouter.get('/reminders', requireAuth, (req: Request, res: Response) => {
 
 apiRouter.post('/reminders', requireAuth, async (req: Request, res: Response) => {
   try {
-    const userId = (req as any).user.id;
-    const reminder = await db.createReminder(req.body, userId);
+    const user = (req as any).user;
+    const reminder = await db.createReminder(req.body, user.id, user.role);
     res.status(201).json(reminder);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to create reminder' });
+    return handleRouteError(res, error, 'Failed to create reminder', 400);
   }
 });
 
 apiRouter.patch('/reminders/:id/status', requireAuth, async (req: Request, res: Response) => {
   try {
+    const user = (req as any).user;
     const { status } = req.body;
-    const updated = await db.updateReminder(req.params.id, { status });
+    const updated = await db.updateReminder(req.params.id, { status }, user?.id, user?.role);
     res.json(updated);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to update reminder status' });
+    return handleRouteError(res, error, 'Failed to update reminder status', 400);
   }
 });
 
 apiRouter.put('/reminders/:id', requireAuth, async (req: Request, res: Response) => {
   try {
-    const updated = await db.updateReminder(req.params.id, req.body);
+    const user = (req as any).user;
+    const updated = await db.updateReminder(req.params.id, req.body, user?.id, user?.role);
     res.json(updated);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to update reminder' });
+    return handleRouteError(res, error, 'Failed to update reminder', 400);
   }
 });
 
 apiRouter.delete('/reminders/:id', requireAuth, async (req: Request, res: Response) => {
   try {
-    const result = await db.deleteReminder(req.params.id);
+    const user = (req as any).user;
+    const result = await db.deleteReminder(req.params.id, user?.id, user?.role);
     res.json(result);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to delete reminder' });
+    return handleRouteError(res, error, 'Failed to delete reminder', 400);
   }
 });
 
 // ================= SHOPPING & GROCERIES ROUTES (PERSISTENT SPENDS) =================
-apiRouter.get('/shopping-spends', (req: Request, res: Response) => {
+apiRouter.get('/shopping-spends', requireAuth, (req: Request, res: Response) => {
   try {
-    const authHeader = req.headers.authorization;
-    let userId: string | undefined;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7);
-      const verified = db.verifyToken(token);
-      if (verified) userId = verified.id;
-    }
-    const spends = db.getShoppingSpends(userId);
+    const user = (req as any).user;
+    const spends = db.getShoppingSpends(user.id, user.role);
     res.json(spends);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch shopping spends' });
   }
 });
 
-apiRouter.post('/shopping-spends', (req: Request, res: Response) => {
+apiRouter.post('/shopping-spends', requireAuth, (req: Request, res: Response) => {
   try {
-    const authHeader = req.headers.authorization;
-    let userId: string = 'usr_guest';
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7);
-      const verified = db.verifyToken(token);
-      if (verified) userId = verified.id;
-    }
-    const saved = db.saveShoppingSpend(userId, req.body);
+    const user = (req as any).user;
+    const saved = db.saveShoppingSpend(user.id, req.body);
     res.status(201).json(saved);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to save shopping spend' });
+    return handleRouteError(res, error, 'Failed to save shopping spend', 400);
   }
 });
 
-apiRouter.post('/shopping-spends/batch', (req: Request, res: Response) => {
+apiRouter.post('/shopping-spends/batch', requireAuth, (req: Request, res: Response) => {
   try {
-    const authHeader = req.headers.authorization;
-    let userId: string = 'usr_guest';
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7);
-      const verified = db.verifyToken(token);
-      if (verified) userId = verified.id;
-    }
+    const user = (req as any).user;
     const { spends } = req.body;
-    const result = db.batchSaveShoppingSpends(userId, spends || []);
+    const result = db.batchSaveShoppingSpends(user.id, spends || []);
     res.json(result);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to batch save spends' });
+    return handleRouteError(res, error, 'Failed to batch save spends', 400);
   }
 });
 
-apiRouter.delete('/shopping-spends/:id', (req: Request, res: Response) => {
+apiRouter.delete('/shopping-spends/:id', requireAuth, (req: Request, res: Response) => {
   try {
-    const authHeader = req.headers.authorization;
-    let userId: string = 'usr_guest';
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7);
-      const verified = db.verifyToken(token);
-      if (verified) userId = verified.id;
-    }
-    const success = db.deleteShoppingSpend(userId, req.params.id);
+    const user = (req as any).user;
+    const success = db.deleteShoppingSpend(user.id, req.params.id, user.role);
     res.json({ success });
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to delete shopping spend' });
+    return handleRouteError(res, error, 'Failed to delete shopping spend', 400);
   }
 });
 
-apiRouter.post('/shopping/verify-bill', async (req: Request, res: Response) => {
+apiRouter.post('/shopping/verify-bill', requireAuth, async (req: Request, res: Response) => {
   try {
     const { image, mimeType } = req.body;
     if (!image) {
@@ -1206,13 +1290,13 @@ apiRouter.post('/shopping/verify-bill', async (req: Request, res: Response) => {
 });
 
 // ================= PUBLIC SHARE LINK ROUTES (SANITIZED & EXPIRING) =================
-apiRouter.post('/share/create', (req: Request, res: Response) => {
+apiRouter.post('/share/create', requireAuth, (req: Request, res: Response) => {
   try {
-    const optionalUser = extractOptionalUser(req);
-    const result = db.createPublicShare({ ...req.body, userId: optionalUser?.id });
+    const user = (req as any).user;
+    const result = db.createPublicShare({ ...req.body, userId: user.id, userRole: user.role });
     res.status(201).json(result);
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to create public share link' });
+    return handleRouteError(res, error, 'Failed to create public share link', 400);
   }
 });
 
@@ -1265,7 +1349,7 @@ apiRouter.post('/payment-requests', requireAuth, (req: Request, res: Response) =
     const created = db.createPaymentRequest(user, req.body || {});
     res.status(201).json({ success: true, paymentRequest: created, shareUrl: created.share_url });
   } catch (error: any) {
-    res.status(400).json({ error: error.message || 'Failed to create payment request' });
+    return handleRouteError(res, error, 'Failed to create payment request', 400);
   }
 });
 
@@ -1311,7 +1395,8 @@ apiRouter.post('/payment-requests/:ref/cancel', requireAuth, (req: Request, res:
 // ================= BACKUP & RESTORE ROUTES =================
 apiRouter.get('/backup/export', requireAuth, (req: Request, res: Response) => {
   try {
-    const data = db.exportAllData();
+    const user = (req as any).user;
+    const data = db.exportAllData(user?.id, user?.role);
     res.json(data);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to export backup data' });
@@ -1320,7 +1405,8 @@ apiRouter.get('/backup/export', requireAuth, (req: Request, res: Response) => {
 
 apiRouter.post('/backup/import', requireAuth, (req: Request, res: Response) => {
   try {
-    const result = db.importAllData(req.body);
+    const user = (req as any).user;
+    const result = db.importAllData(req.body, user?.id, user?.role);
     if (!result.success) {
       return res.status(400).json({ error: result.message });
     }
@@ -1330,7 +1416,7 @@ apiRouter.post('/backup/import', requireAuth, (req: Request, res: Response) => {
   }
 });
 
-apiRouter.post('/backup/reset', requireAuth, (req: Request, res: Response) => {
+apiRouter.post('/backup/reset', requireAdmin, (req: Request, res: Response) => {
   try {
     const result = db.resetToSampleData();
     res.json(result);
@@ -1342,7 +1428,8 @@ apiRouter.post('/backup/reset', requireAuth, (req: Request, res: Response) => {
 // Cloud Firestore Backup & Restore APIs
 apiRouter.get('/backup/cloud-status', requireAuth, async (req: Request, res: Response) => {
   try {
-    const status = await db.getCloudBackupStatus();
+    const user = (req as any).user;
+    const status = await db.getCloudBackupStatus(user?.id, user?.role);
     res.json(status);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to get cloud backup status' });
@@ -1351,7 +1438,8 @@ apiRouter.get('/backup/cloud-status', requireAuth, async (req: Request, res: Res
 
 apiRouter.post('/backup/cloud-push', requireAuth, async (req: Request, res: Response) => {
   try {
-    const result = await db.pushCloudBackup();
+    const user = (req as any).user;
+    const result = await db.pushCloudBackup(user?.id, user?.role);
     res.json(result);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to push cloud backup' });
@@ -1360,7 +1448,8 @@ apiRouter.post('/backup/cloud-push', requireAuth, async (req: Request, res: Resp
 
 apiRouter.post('/backup/cloud-restore', requireAuth, async (req: Request, res: Response) => {
   try {
-    const result = await db.restoreFromCloudBackup();
+    const user = (req as any).user;
+    const result = await db.restoreFromCloudBackup(user?.id, user?.role);
     res.json(result);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to restore from cloud backup' });
@@ -1387,7 +1476,8 @@ apiRouter.post('/ai/suggest-transaction-meta', requireAuth, async (req: Request,
 
 apiRouter.get('/ai/insights', requireAuth, async (req: Request, res: Response) => {
   try {
-    const rawData = db.getRawDataForAI();
+    const user = (req as any).user;
+    const rawData = db.getRawDataForAI(user?.id, user?.role);
     const insights = await generateFinancialInsights({
       summary: rawData.summary,
       people: rawData.people,
@@ -1429,8 +1519,9 @@ apiRouter.post('/ai/scan-receipt', requireAuth, async (req: Request, res: Respon
 
 apiRouter.post('/ai/draft-reminder', requireAuth, async (req: Request, res: Response) => {
   try {
+    const user = (req as any).user;
     const { person_id, tone } = req.body;
-    const personData = db.getPersonById(person_id);
+    const personData = db.getPersonById(person_id, user?.id, user?.role);
     if (!personData) return res.status(404).json({ error: 'Person not found' });
 
     const draft = await draftReminderMessage({
@@ -1442,7 +1533,7 @@ apiRouter.post('/ai/draft-reminder', requireAuth, async (req: Request, res: Resp
 
     res.json(draft);
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Failed to draft reminder' });
+    return handleRouteError(res, error, 'Failed to draft reminder', 500);
   }
 });
 
@@ -1467,10 +1558,11 @@ apiRouter.post('/ai/analyze-graph', requireAuth, async (req: Request, res: Respo
 
 apiRouter.post('/ai/chat', requireAuth, async (req: Request, res: Response) => {
   try {
+    const user = (req as any).user;
     const { message, history, image, mimeType } = req.body;
     if (!message && !image) return res.status(400).json({ error: 'Message or image is required' });
 
-    const rawData = db.getRawDataForAI();
+    const rawData = db.getRawDataForAI(user?.id, user?.role);
     const result = await chatFinancialAssistant(
       history || [],
       message || 'Please analyze this uploaded document or receipt and extract relevant money details.',
@@ -1877,7 +1969,7 @@ apiRouter.post('/notifications/:id/read', requireAuth, (req: Request, res: Respo
 });
 
 // ================= GIT & GITHUB REPO STATUS ROUTES =================
-apiRouter.get('/git/status', (req: Request, res: Response) => {
+apiRouter.get('/git/status', requireAdmin, (req: Request, res: Response) => {
   try {
     let isGitRepo = false;
     let branch = 'main';
@@ -1889,36 +1981,39 @@ apiRouter.get('/git/status', (req: Request, res: Response) => {
     let totalCommits = 0;
 
     try {
-      execSync('git rev-parse --is-inside-work-tree', { stdio: 'pipe' });
+      execFileSync('git', ['rev-parse', '--is-inside-work-tree'], { stdio: 'pipe' });
       isGitRepo = true;
 
       try {
-        branch = execSync('git rev-parse --abbrev-ref HEAD', { stdio: 'pipe' }).toString().trim();
+        branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { stdio: 'pipe' }).toString().trim();
       } catch {}
 
       try {
-        latestCommit = execSync('git rev-parse --short HEAD', { stdio: 'pipe' }).toString().trim();
+        latestCommit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { stdio: 'pipe' }).toString().trim();
       } catch {}
 
       try {
-        commitMessage = execSync('git log -1 --pretty=%B', { stdio: 'pipe' }).toString().trim();
-        commitDate = execSync('git log -1 --pretty=%cd --date=relative', { stdio: 'pipe' }).toString().trim();
+        commitMessage = execFileSync('git', ['log', '-1', '--pretty=%B'], { stdio: 'pipe' }).toString().trim();
+        commitDate = execFileSync('git', ['log', '-1', '--pretty=%cd', '--date=relative'], { stdio: 'pipe' }).toString().trim();
       } catch {}
 
       try {
-        const statusOutput = execSync('git status --porcelain', { stdio: 'pipe' }).toString().trim();
+        const statusOutput = execFileSync('git', ['status', '--porcelain'], { stdio: 'pipe' }).toString().trim();
         clean = statusOutput.length === 0;
       } catch {}
 
       try {
-        const remotesOutput = execSync('git remote -v', { stdio: 'pipe' }).toString().trim();
+        const remotesOutput = execFileSync('git', ['remote', '-v'], { stdio: 'pipe' }).toString().trim();
         if (remotesOutput) {
-          remotes = remotesOutput.split('\n').filter(Boolean);
+          remotes = remotesOutput
+            .split('\n')
+            .filter(Boolean)
+            .map(line => line.replace(/https:\/\/[^@\s]+@/g, 'https://***@'));
         }
       } catch {}
 
       try {
-        const count = execSync('git rev-list --count HEAD', { stdio: 'pipe' }).toString().trim();
+        const count = execFileSync('git', ['rev-list', '--count', 'HEAD'], { stdio: 'pipe' }).toString().trim();
         totalCommits = parseInt(count, 10) || 0;
       } catch {}
     } catch {
@@ -1940,30 +2035,34 @@ apiRouter.get('/git/status', (req: Request, res: Response) => {
   }
 });
 
-apiRouter.post('/git/push', async (req: Request, res: Response) => {
+apiRouter.post('/git/push', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const { token, repoUrl } = req.body;
-    const targetUrl = repoUrl || 'https://github.com/cheetaiai/FinancialFree-.git';
+    const { token, repoUrl } = req.body || {};
+    const targetUrl = typeof repoUrl === 'string' && /^https:\/\/[a-zA-Z0-9._-]+(\/[a-zA-Z0-9._-]+)*\.git$/.test(repoUrl.trim())
+      ? repoUrl.trim()
+      : 'https://github.com/cheetaiai/FinancialFree-.git';
 
-    // Ensure all current files are committed
     try {
-      execSync('git add -A', { stdio: 'pipe' });
-      execSync('git commit -m "feat: Synchronize all app files and updates to GitHub" --allow-empty', { stdio: 'pipe' });
+      execFileSync('git', ['add', '-A'], { stdio: 'pipe' });
+      execFileSync('git', ['commit', '-m', 'feat: Synchronize all app files and updates to GitHub', '--allow-empty'], { stdio: 'pipe' });
     } catch {}
 
     if (token && typeof token === 'string' && token.trim().length > 0) {
       const cleanToken = token.trim();
-      const authedUrl = targetUrl.replace('https://', `https://${cleanToken}@`);
+      if (/[\r\n\s]/.test(cleanToken)) {
+        return res.status(400).json({ success: false, error: 'Invalid GitHub token format.' });
+      }
+      const authedUrl = targetUrl.replace('https://', `https://x-access-token:${cleanToken}@`);
       try {
-        const output = execSync(`git push "${authedUrl}" main:main --force`, { stdio: 'pipe' }).toString();
+        const output = execFileSync('git', ['push', authedUrl, 'main:main'], { stdio: 'pipe' }).toString();
         return res.json({
           success: true,
           message: 'Successfully pushed all files to GitHub repository: ' + targetUrl,
-          output
+          output: output.replace(new RegExp(cleanToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), '***')
         });
       } catch (pushErr: any) {
         const errorMsg = pushErr.stderr ? pushErr.stderr.toString() : pushErr.message;
-        const safeError = errorMsg.replace(cleanToken, '***');
+        const safeError = errorMsg.replace(new RegExp(cleanToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), '***');
         return res.status(400).json({
           success: false,
           error: 'GitHub authentication or push rejected: ' + safeError
@@ -1971,13 +2070,16 @@ apiRouter.post('/git/push', async (req: Request, res: Response) => {
       }
     } else {
       try {
-        const output = execSync('GIT_TERMINAL_PROMPT=0 git push origin main', { stdio: 'pipe' }).toString();
+        const output = execFileSync('git', ['push', 'origin', 'main'], {
+          stdio: 'pipe',
+          env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+        }).toString();
         return res.json({
           success: true,
           message: 'Pushed to GitHub origin main successfully.',
           output
         });
-      } catch (err: any) {
+      } catch {
         return res.status(401).json({
           success: false,
           requiresToken: true,
@@ -2008,5 +2110,8 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   res.status(err.status || 500).json({ error: err.message || 'Internal server error occurred' });
 });
 
-export { apiRouter };
+return app;
+}
+
+const app = createApp();
 export default app;

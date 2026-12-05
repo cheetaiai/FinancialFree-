@@ -26,5 +26,11 @@
       "vite/client",
       "vite-plugin-pwa/client"
     ]
-  }
+  },
+  "exclude": [
+    "tests",
+    "dist",
+    "apk",
+    "node_modules"
+  ]
 }

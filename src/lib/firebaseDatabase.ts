@@ -148,9 +148,7 @@ export async function testFirestoreConnection(): Promise<{ online: boolean; erro
   }
 }
 
-if (typeof window !== 'undefined' && isFirebaseConfigured) {
-  void testFirestoreConnection();
-}
+// Connection diagnostic is invoked on demand after authentication rather than at module load.
 
 /**
  * =========================================================================
@@ -281,15 +279,12 @@ export async function storePersonInFirestore(person: Person): Promise<boolean> {
  * Retrieve people from Firebase Firestore
  */
 export async function getPeopleFromFirestore(userId?: string): Promise<Person[]> {
-  if (!firestore) return [];
+  if (!firestore || !userId) return [];
   try {
     const peopleCol = collection(firestore, FIRESTORE_COLLECTIONS.PEOPLE);
-    const snap = await getDocs(peopleCol);
-    const list = snap.docs.map(d => d.data() as Person);
-    if (userId) {
-      return list.filter(p => !p.user_id || p.user_id === userId);
-    }
-    return list;
+    const q = query(peopleCol, where('user_id', '==', userId));
+    const snap = await getDocs(q);
+    return snap.docs.map(d => d.data() as Person).filter(p => p.user_id === userId);
   } catch (err) {
     console.warn('Firestore getPeople warning:', err);
     return [];
@@ -339,14 +334,12 @@ export async function storeTransactionInFirestore(tx: Transaction): Promise<bool
  * Retrieve transactions from Firebase Firestore
  */
 export async function getTransactionsFromFirestore(userId?: string, personId?: string): Promise<Transaction[]> {
-  if (!firestore) return [];
+  if (!firestore || !userId) return [];
   try {
     const txCol = collection(firestore, FIRESTORE_COLLECTIONS.TRANSACTIONS);
-    const snap = await getDocs(txCol);
-    let list = snap.docs.map(d => d.data() as Transaction);
-    if (userId) {
-      list = list.filter(t => !t.user_id || t.user_id === userId);
-    }
+    const q = query(txCol, where('user_id', '==', userId));
+    const snap = await getDocs(q);
+    let list = snap.docs.map(d => d.data() as Transaction).filter(t => t.user_id === userId);
     if (personId) {
       list = list.filter(t => t.person_id === personId);
     }
@@ -394,15 +387,12 @@ export async function storeReminderInFirestore(reminder: Reminder): Promise<bool
 }
 
 export async function getRemindersFromFirestore(userId?: string): Promise<Reminder[]> {
-  if (!firestore) return [];
+  if (!firestore || !userId) return [];
   try {
     const col = collection(firestore, FIRESTORE_COLLECTIONS.REMINDERS);
-    const snap = await getDocs(col);
-    const list = snap.docs.map(d => d.data() as Reminder);
-    if (userId) {
-      return list.filter(r => !r.user_id || r.user_id === userId);
-    }
-    return list;
+    const q = query(col, where('user_id', '==', userId));
+    const snap = await getDocs(q);
+    return snap.docs.map(d => d.data() as Reminder).filter(r => r.user_id === userId);
   } catch (err) {
     console.warn('Firestore getReminders warning:', err);
     return [];
@@ -490,15 +480,12 @@ export async function storeShoppingSpendInFirestore(spend: ShoppingSpend): Promi
  * Retrieve shopping spends & scanned products from Firebase Firestore
  */
 export async function getShoppingSpendsFromFirestore(userId?: string): Promise<ShoppingSpend[]> {
-  if (!firestore) return [];
+  if (!firestore || !userId) return [];
   try {
     const col = collection(firestore, FIRESTORE_COLLECTIONS.SHOPPING);
-    const snap = await getDocs(col);
-    const list = snap.docs.map(d => d.data() as ShoppingSpend);
-    if (userId) {
-      return list.filter(s => !s.user_id || s.user_id === userId);
-    }
-    return list;
+    const q = query(col, where('user_id', '==', userId));
+    const snap = await getDocs(q);
+    return snap.docs.map(d => d.data() as ShoppingSpend).filter(s => s.user_id === userId);
   } catch (err) {
     console.warn('Firestore getShoppingSpends warning:', err);
     return [];
@@ -787,11 +774,11 @@ export async function storePaymentRequestInFirestore(pr: PaymentRequest): Promis
 }
 
 export async function getPaymentRequestsFromFirestore(userId?: string): Promise<PaymentRequest[]> {
-  if (!firestore) return [];
+  if (!firestore || !userId) return [];
   try {
     const col = collection(firestore, FIRESTORE_COLLECTIONS.PAYMENT_REQUESTS);
-    const snap = userId ? await getDocs(query(col, where('user_id', '==', userId))) : await getDocs(col);
-    return snap.docs.map(d => d.data() as PaymentRequest);
+    const snap = await getDocs(query(col, where('user_id', '==', userId)));
+    return snap.docs.map(d => d.data() as PaymentRequest).filter(pr => pr.user_id === userId);
   } catch (err) {
     console.warn('Firestore getPaymentRequests warning:', err);
     return [];

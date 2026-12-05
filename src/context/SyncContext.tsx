@@ -6,7 +6,8 @@ import {
   Person,
   Transaction
 } from '../types';
-import { api, localVault, subscribeSyncEvents } from '../lib/api';
+import { api, getStoredToken, localVault, subscribeSyncEvents } from '../lib/api';
+import { useAuth } from './AuthContext';
 
 export interface CloudBackupInfo {
   hasBackup: boolean;
@@ -48,6 +49,7 @@ interface SyncContextType {
 const SyncContext = createContext<SyncContextType | undefined>(undefined);
 
 export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const { isAuthenticated, user } = useAuth();
   const [syncState, setSyncState] = useState<SyncStatus>('saved');
   const [lastSavedTime, setLastSavedTime] = useState<Date | null>(() => {
     const saved = localVault.getLastSync();
@@ -101,6 +103,9 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   // Automated Data Integrity Check
   const runIntegrityCheck = useCallback(async (promptIfDiscrepancy = true): Promise<DiscrepancyDetails | null> => {
+    if (!isAuthenticated || !getStoredToken()) {
+      return null;
+    }
     try {
       setSyncState('syncing');
       setStatusMessage('Checking data integrity...');
@@ -194,7 +199,7 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setStatusMessage('Local vault active (Cloud offline)');
       return null;
     }
-  }, []);
+  }, [isAuthenticated]);
 
   // Resolve Discrepancy through Safe Merge or Selective Push/Pull
   const resolveDiscrepancy = async (action: 'merge' | 'push_local' | 'pull_remote'): Promise<boolean> => {
@@ -253,15 +258,21 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   // Fetch Cloud Backup Status
   const fetchBackupStatus = useCallback(async (): Promise<CloudBackupInfo | null> => {
+    if (!isAuthenticated || !getStoredToken()) {
+      setBackupStatus(null);
+      return null;
+    }
     try {
       const status = await api.getCloudBackupStatus();
       setBackupStatus(status);
       return status;
     } catch (err: any) {
-      console.warn('Failed to fetch backup status:', err.message);
+      if (err?.status !== 401) {
+        console.warn('Failed to fetch backup status:', err.message);
+      }
       return null;
     }
-  }, []);
+  }, [isAuthenticated]);
 
   // Trigger Manual or Scheduled Cloud Backup
   const triggerCloudBackup = useCallback(async (): Promise<{ success: boolean; message: string }> => {
@@ -339,13 +350,20 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   // Automated 24-Hour Cloud Backup Routine
   useEffect(() => {
+    if (!isAuthenticated || !getStoredToken()) {
+      setBackupStatus(null);
+      return;
+    }
+
     // Initial fetch of cloud backup status
     fetchBackupStatus();
 
+    const scopedKey = user?.id ? `${AUTO_BACKUP_STORAGE_KEY}_${user.id}` : AUTO_BACKUP_STORAGE_KEY;
+
     const executeAutoBackupIfDue = async (triggerReason: string) => {
-      if (isReconciling || isBackingUp || isRestoring) return;
+      if (!isAuthenticated || !getStoredToken() || isReconciling || isBackingUp || isRestoring) return;
       try {
-        const stored = localStorage.getItem(AUTO_BACKUP_STORAGE_KEY);
+        const stored = localStorage.getItem(scopedKey);
         const lastTime = stored ? parseInt(stored, 10) : 0;
         const now = Date.now();
 
@@ -353,7 +371,7 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (!lastTime || (now - lastTime) >= BACKUP_INTERVAL_24H_MS) {
           console.log(`[24h Automated Cloud Backup] Executing scheduled backup (${triggerReason})...`);
           const res = await api.pushCloudBackup();
-          localStorage.setItem(AUTO_BACKUP_STORAGE_KEY, now.toString());
+          localStorage.setItem(scopedKey, now.toString());
           setNextBackupDueTime(new Date(now + BACKUP_INTERVAL_24H_MS));
           setBackupStatus({
             hasBackup: true,
@@ -370,7 +388,9 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           setNextBackupDueTime(new Date(lastTime + BACKUP_INTERVAL_24H_MS));
         }
       } catch (e: any) {
-        console.warn('[24h Automated Cloud Backup] Background notice:', e.message);
+        if (e?.status !== 401) {
+          console.warn('[24h Automated Cloud Backup] Background notice:', e.message);
+        }
       }
     };
 
@@ -401,7 +421,7 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleOnline);
     };
-  }, [fetchBackupStatus, isReconciling, isBackingUp, isRestoring]);
+  }, [isAuthenticated, user?.id, fetchBackupStatus, isReconciling, isBackingUp, isRestoring]);
 
   return (
     <SyncContext.Provider

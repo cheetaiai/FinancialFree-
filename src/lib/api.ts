@@ -115,6 +115,21 @@ export const localVault = {
       }
     }
 
+const AUTH_USER_CACHE_KEY = 'financialfree_auth_user_cache';
+
+function getActiveUserId(): string {
+  try {
+    const raw = localStorage.getItem(AUTH_USER_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.id === 'string' && parsed.id.trim()) {
+        return parsed.id;
+      }
+    }
+  } catch {}
+  return '';
+}
+
     // Only filter out legacy mock seed ID '1'
     list = list.filter(p => p && p.id && p.id !== '1');
 
@@ -122,6 +137,7 @@ export const localVault = {
     const directory = getLocalCache<any[]>(FF_PEOPLE_DIRECTORY_KEY);
     if (Array.isArray(directory) && directory.length > 0) {
       let changed = false;
+      const activeUserId = getActiveUserId();
       for (const item of directory) {
         const name = item.name || item.full_name;
         if (!name || item.id === '1') continue;
@@ -131,7 +147,7 @@ export const localVault = {
           const amt = Number(item.amount || item.total_given || 0);
           list.push({
             id: item.id || `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            user_id: item.user_id || 'usr_master_admin_01',
+            user_id: item.user_id || activeUserId,
             full_name: name,
             phone: item.phone || '',
             address: item.city || item.address || '',
@@ -335,6 +351,21 @@ export function removeStoredToken() {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+export function getActiveUserId(): string {
+  try {
+    const raw = localStorage.getItem('financialfree_auth_user_cache');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.id === 'string' && parsed.id.trim()) {
+        return parsed.id;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'local_active_user';
+}
+
 export function getShareOrigin(): string {
   if (typeof window === 'undefined') {
     return 'https://financialfree.vercel.app';
@@ -370,7 +401,7 @@ export function resolveApiEndpoint(endpoint: string): string {
   return endpoint;
 }
 
-async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(endpoint: string, options: RequestInit = {}, attempt = 0): Promise<T> {
   const token = getStoredToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -381,14 +412,42 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(resolveApiEndpoint(endpoint), {
-    ...options,
-    headers
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  if (options.signal) {
+    options.signal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(resolveApiEndpoint(endpoint), {
+      ...options,
+      headers,
+      signal: controller.signal
+    });
+  } catch (fetchErr: any) {
+    clearTimeout(timeoutId);
+    if (fetchErr?.name === 'AbortError') {
+      throw new Error('Request timed out after 15 seconds. Please check your connection and retry.');
+    }
+    throw fetchErr;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  if (response.status === 429 && attempt < 1) {
+    const retryAfterSec = Number(response.headers.get('Retry-After') || '2');
+    const waitMs = Math.min(Math.max(retryAfterSec, 1), 10) * 1000;
+    await new Promise(resolve => setTimeout(resolve, waitMs));
+    return request<T>(endpoint, options, attempt + 1);
+  }
 
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
+    if (response.status === 401 && token && !endpoint.startsWith('/api/auth/login') && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('financialfree_auth_expired', { detail: { endpoint, expired: Boolean(data.expired) } }));
+    }
     const err = new Error(data.error || `HTTP error ${response.status}`) as Error & { status?: number; expired?: boolean };
     err.status = response.status;
     err.expired = Boolean(data.expired);
@@ -416,7 +475,13 @@ export const api = {
     request<{ status: 'pending' | 'approved' | 'rejected' | 'not_found'; name?: string }>(`/api/auth/approval-status?email=${encodeURIComponent(email)}`),
 
   getAdminSetupStatus: () =>
-    request<{ hasAdmin: boolean; requiresSetupKey: boolean }>('/api/auth/admin-setup-status'),
+    request<{ hasEnvAdminKey: boolean; hasConfiguredAdmin: boolean; requiresAdminClaim: boolean; unclaimedAdminEmails: string[] }>('/api/auth/admin-setup-status'),
+
+  claimInitialAdmin: (email: string, password: string) =>
+    request<{ token: string; user: User }>('/api/auth/claim-admin', {
+      method: 'POST',
+      body: JSON.stringify({ email, password })
+    }),
 
   fastTrackApproval: (email: string) =>
     request<{ success: boolean; token: string; user: User; message: string }>('/api/auth/fast-track-approval', {
@@ -630,7 +695,7 @@ export const api = {
     const localPersonId = `p_phone_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const localPerson: Person = {
       id: localPersonId,
-      user_id: 'usr_master_admin_01',
+      user_id: getActiveUserId(),
       full_name: (data.full_name || 'New Contact').trim(),
       phone: data.phone || '',
       email: data.email || '',
@@ -812,7 +877,7 @@ export const api = {
 
     const pendingTx: Transaction = {
       id: localId,
-      user_id: 'usr_master_admin_01',
+      user_id: getActiveUserId(),
       person_id: data.person_id,
       transaction_type: data.transaction_type,
       amount: Number(data.amount) || 0,
@@ -1378,6 +1443,7 @@ export const api = {
 
 // ================= BACKGROUND OFFLINE PHONE SYNC WORKER =================
 export async function syncOfflinePendingQueue() {
+  if (!getStoredToken()) return;
   try {
     const rawPeople = localStorage.getItem(PENDING_OFFLINE_PEOPLE_KEY);
     if (rawPeople) {

@@ -15,8 +15,17 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({ onComplete }) 
   const [stage, setStage] = useState<1 | 2>(1);
 
   useEffect(() => {
-    const t1 = setTimeout(() => setStage(2), 300);
-    const t2 = setTimeout(() => onComplete(), 900);
+    const hasNativeAndroid = typeof window !== 'undefined' && Boolean((window as any).FinancialFreeAndroid);
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const stageDelay = prefersReducedMotion ? 50 : hasNativeAndroid ? 120 : 200;
+    const finishDelay = prefersReducedMotion ? 120 : hasNativeAndroid ? 260 : 550;
+
+    const t1 = setTimeout(() => setStage(2), stageDelay);
+    const t2 = setTimeout(() => onComplete(), finishDelay);
 
     return () => {
       clearTimeout(t1);

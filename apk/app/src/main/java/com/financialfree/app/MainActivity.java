@@ -592,21 +592,50 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private boolean canHandleUpiIntent(String upiUrl) {
+        if (upiUrl == null || !upiUrl.toLowerCase(Locale.US).startsWith("upi://pay")) {
+            return false;
+        }
+        try {
+            Intent probe = new Intent(Intent.ACTION_VIEW, Uri.parse(upiUrl));
+            PackageManager pm = getPackageManager();
+            List<ResolveInfo> handlers = pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY);
+            return handlers != null && !handlers.isEmpty();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private boolean launchUpiChooserInternal(String upiUrl) {
+        return launchUpiChooserInternal(upiUrl, "");
+    }
+
+    private boolean launchUpiChooserInternal(String upiUrl, String preferredPackage) {
         try {
             if (upiUrl == null || !upiUrl.toLowerCase(Locale.US).startsWith("upi://pay")) {
                 dispatchJsEvent("financialfree_upi_error", "{\"reason\":\"invalid_uri\"}");
                 return false;
             }
             Uri uri = Uri.parse(upiUrl);
-            Intent upiIntent = new Intent(Intent.ACTION_VIEW, uri);
             PackageManager pm = getPackageManager();
-            List<ResolveInfo> handlers = pm.queryIntentActivities(upiIntent, PackageManager.MATCH_DEFAULT_ONLY);
-            if (handlers == null || handlers.isEmpty()) {
+            Intent baseIntent = new Intent(Intent.ACTION_VIEW, uri);
+            List<ResolveInfo> allHandlers = pm.queryIntentActivities(baseIntent, PackageManager.MATCH_DEFAULT_ONLY);
+            if (allHandlers == null || allHandlers.isEmpty()) {
                 dispatchJsEvent("financialfree_upi_error", "{\"reason\":\"no_upi_app\"}");
                 return false;
             }
-            Intent chooser = Intent.createChooser(upiIntent, "Complete Payment via UPI App");
+
+            if (preferredPackage != null && !preferredPackage.trim().isEmpty()) {
+                Intent targetedIntent = new Intent(Intent.ACTION_VIEW, uri);
+                targetedIntent.setPackage(preferredPackage.trim());
+                List<ResolveInfo> targetedHandlers = pm.queryIntentActivities(targetedIntent, PackageManager.MATCH_DEFAULT_ONLY);
+                if (targetedHandlers != null && !targetedHandlers.isEmpty()) {
+                    upiPaymentLauncher.launch(targetedIntent);
+                    return true;
+                }
+            }
+
+            Intent chooser = Intent.createChooser(baseIntent, "Complete Payment via UPI App");
             upiPaymentLauncher.launch(chooser);
             return true;
         } catch (Exception e) {
@@ -732,11 +761,21 @@ public class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public boolean openUpiIntent(String upiUrl) {
+            return openUpiIntent(upiUrl, "");
+        }
+
+        @JavascriptInterface
+        public boolean openUpiIntent(String upiUrl, String preferredPackage) {
             if (upiUrl == null || !upiUrl.toLowerCase(Locale.US).startsWith("upi://pay")) {
                 activity.dispatchJsEvent("financialfree_upi_error", "{\"reason\":\"invalid_uri\"}");
                 return false;
             }
-            activity.runOnUiThread(() -> activity.launchUpiChooserInternal(upiUrl));
+            if (!activity.canHandleUpiIntent(upiUrl)) {
+                activity.dispatchJsEvent("financialfree_upi_error", "{\"reason\":\"no_upi_app\"}");
+                return false;
+            }
+            final String pkg = preferredPackage != null ? preferredPackage.trim() : "";
+            activity.runOnUiThread(() -> activity.launchUpiChooserInternal(upiUrl, pkg));
             return true;
         }
 

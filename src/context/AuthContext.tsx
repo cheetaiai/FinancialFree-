@@ -6,6 +6,7 @@ import {
   auth,
   googleProvider,
   firebaseConfig,
+  recoverFirebaseWithBundledConfig,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
@@ -40,6 +41,13 @@ export interface RegisterResponse {
   user?: User;
 }
 
+export interface AdminSetupStatus {
+  hasEnvAdminKey: boolean;
+  hasConfiguredAdmin: boolean;
+  requiresAdminClaim: boolean;
+  unclaimedAdminEmails: string[];
+}
+
 interface AuthContextType {
   user: User | null;
   firebaseUser: FirebaseUser | null;
@@ -47,9 +55,12 @@ interface AuthContextType {
   isLoading: boolean;
   isRedirecting: boolean;
   authStatusMessage: string | null;
+  adminSetupStatus: AdminSetupStatus | null;
   unauthorizedDomainInfo: UnauthorizedDomainInfo | null;
   clearUnauthorizedDomainError: () => void;
+  refreshAdminSetupStatus: () => Promise<void>;
   login: (email: string, pass: string) => Promise<boolean>;
+  claimInitialAdmin: (email: string, password: string) => Promise<boolean>;
   register: (data: { email: string; password: string; name?: string; role?: 'admin' | 'user'; adminKey?: string }) => Promise<RegisterResponse>;
   updateProfile: (data: { name?: string; phone?: string; avatar_url?: string; upi_id?: string; mfa_enabled?: boolean }) => Promise<boolean>;
   deleteOwnAccount: () => Promise<boolean>;
@@ -90,12 +101,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState<boolean>(() => !getCachedUser() && !!getStoredToken());
   const [isRedirecting, setIsRedirecting] = useState<boolean>(false);
   const [authStatusMessage, setAuthStatusMessage] = useState<string | null>(null);
+  const [adminSetupStatus, setAdminSetupStatus] = useState<AdminSetupStatus | null>(null);
   const [unauthorizedDomainInfo, setUnauthorizedDomainInfo] = useState<UnauthorizedDomainInfo | null>(null);
   const { showToast } = useToast();
 
   const clearUnauthorizedDomainError = () => {
     setUnauthorizedDomainInfo(null);
   };
+
+  const refreshAdminSetupStatus = async () => {
+    try {
+      const status = await api.getAdminSetupStatus();
+      setAdminSetupStatus(status);
+    } catch {
+      // ignore on offline startup
+    }
+  };
+
+  useEffect(() => {
+    void refreshAdminSetupStatus();
+  }, []);
+
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      removeStoredToken();
+      setCachedUser(null);
+      setUser(null);
+      setFirebaseUser(null);
+      try {
+        sessionStorage.removeItem('financialfree_session_unlocked');
+      } catch {}
+    };
+    window.addEventListener('financialfree_auth_expired', handleAuthExpired);
+    return () => window.removeEventListener('financialfree_auth_expired', handleAuthExpired);
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -225,6 +264,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const claimInitialAdmin = async (email: string, password: string): Promise<boolean> => {
+    try {
+      setIsLoading(true);
+      setAuthStatusMessage('Configuring administrator credentials...');
+      const res = await api.claimInitialAdmin(email, password);
+      setStoredToken(res.token);
+      setCachedUser(res.user);
+      try {
+        sessionStorage.setItem('financialfree_session_unlocked', 'true');
+      } catch {}
+      setIsRedirecting(true);
+      setUser(res.user);
+      await refreshAdminSetupStatus();
+      showToast(`Administrator credentials configured for ${res.user.email}!`, 'success');
+      return true;
+    } catch (err: any) {
+      showToast(err.message || 'Failed to configure administrator password', 'error');
+      await refreshAdminSetupStatus();
+      return false;
+    } finally {
+      setIsLoading(false);
+      setTimeout(() => {
+        setIsRedirecting(false);
+        setAuthStatusMessage(null);
+      }, 300);
+    }
+  };
+
   const register = async (data: { email: string; password: string; name?: string; role?: 'admin' | 'user'; adminKey?: string }): Promise<RegisterResponse> => {
     try {
       setIsLoading(true);
@@ -329,8 +396,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await sendPasswordResetEmail(auth, cleanEmail, origin ? { url: origin } : undefined);
         firebaseEmailSent = true;
       } catch (fbErr: any) {
-        console.warn('Firebase sendPasswordResetEmail notice:', fbErr?.code || fbErr?.message);
-        firebaseError = fbErr?.message || fbErr?.code;
+        const fbCode = fbErr?.code || '';
+        if (fbCode === 'auth/api-key-not-valid' || String(fbErr?.message || '').includes('api-key-not-valid')) {
+          try {
+            const recovered = recoverFirebaseWithBundledConfig();
+            if (recovered.auth) {
+              const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+              await sendPasswordResetEmail(recovered.auth, cleanEmail, origin ? { url: origin } : undefined);
+              firebaseEmailSent = true;
+            }
+          } catch (recErr: any) {
+            firebaseError = recErr?.message || recErr?.code;
+          }
+        } else {
+          console.warn('Firebase sendPasswordResetEmail notice:', fbCode || fbErr?.message);
+          firebaseError = fbErr?.message || fbCode;
+        }
       }
     }
 
@@ -503,6 +584,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const errorMessage = err?.message || '';
       console.warn('Firebase Google Auth error:', errorCode || errorMessage);
 
+      if (errorCode === 'auth/api-key-not-valid' || errorMessage.includes('api-key-not-valid')) {
+        try {
+          const recovered = recoverFirebaseWithBundledConfig();
+          if (recovered.auth && recovered.googleProvider) {
+            setAuthStatusMessage('Retrying Google Sign-In with bundled configuration...');
+            const retryRes: any = await signInWithPopup(recovered.auth, recovered.googleProvider);
+            const fbUser = retryRes.user;
+            const idToken = await fbUser.getIdToken(true);
+            const res = await api.firebaseLogin({
+              uid: fbUser.uid,
+              email: fbUser.email,
+              displayName: fbUser.displayName,
+              photoURL: fbUser.photoURL,
+              idToken
+            });
+            setStoredToken(res.token);
+            setCachedUser(res.user);
+            setUser(res.user);
+            setFirebaseUser(fbUser);
+            showToast(`Welcome ${fbUser.displayName || fbUser.email || 'User'}! Signed in via Google.`, 'success');
+            return true;
+          }
+        } catch (retryErr: any) {
+          console.warn('Bundled Firebase recovery failed:', retryErr?.code || retryErr?.message);
+        }
+        showToast('Google Sign-In API key is invalid or restricted for this domain. Please use Email & Password Sign In.', 'error');
+        return false;
+      }
+
       if (errorCode === 'auth/popup-blocked' || errorMessage === 'POPUP_TIMEOUT') {
         if (auth && googleProvider) {
           try {
@@ -586,8 +696,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         isRedirecting,
         authStatusMessage,
+        adminSetupStatus,
         unauthorizedDomainInfo,
         clearUnauthorizedDomainError,
+        refreshAdminSetupStatus,
+        claimInitialAdmin,
         login,
         register,
         updateProfile,

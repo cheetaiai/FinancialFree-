@@ -28,12 +28,10 @@ import { playFaaahSound, playDuckToySound, playNotificationSound } from '../../l
 import { useAppUpdate } from '../../context/AppUpdateContext';
 
 const SEEN_ADMIN_NOTIFS_KEY = 'financialfree_seen_admin_notifs';
-const APK_NOTIF_ANNOUNCED_KEY = 'financialfree_apk_notif_announced';
 
 export function useAdminNotificationsSync() {
   const { user, isAuthenticated } = useAuth();
   const { showToast } = useToast();
-  const { isApkUpdatePending, latestVersion, downloadLatestApk } = useAppUpdate();
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -127,45 +125,6 @@ export function useAdminNotificationsSync() {
       window.removeEventListener('financialfree_refresh_notifications', handleManualRefresh);
     };
   }, [isAuthenticated, fetchNotifications]);
-
-  // Announce pending Android APK update notification once per session until acknowledged/downloaded
-  useEffect(() => {
-    if (!isAuthenticated || !isApkUpdatePending) return;
-    try {
-      if (sessionStorage.getItem(APK_NOTIF_ANNOUNCED_KEY)) return;
-      sessionStorage.setItem(APK_NOTIF_ANNOUNCED_KEY, 'true');
-    } catch {}
-
-    const cleanVer = String(latestVersion || '6.5.0').replace(/^v\.?/i, '');
-    const timer = setTimeout(() => {
-      playNotificationSound();
-      showToast(
-        `FinancialFree v${cleanVer} Android APK is available. Update once to clear this notice.`,
-        'info',
-        {
-          title: `Android APK Update Ready (v${cleanVer})`,
-          action: {
-            label: 'Download APK',
-            onClick: () => {
-              void downloadLatestApk();
-            }
-          },
-          durationMs: 7500
-        }
-      );
-
-      sendAppNotification({
-        title: `Android APK Update (v${cleanVer})`,
-        body: `FinancialFree v${cleanVer} release APK is available.`,
-        tag: `ff_apk_update_${cleanVer}`,
-        category: 'app_update',
-        destinationScreen: '/settings',
-        soundType: 'none'
-      }).catch(() => {});
-    }, 900);
-
-    return () => clearTimeout(timer);
-  }, [isAuthenticated, isApkUpdatePending, latestVersion, downloadLatestApk, showToast]);
 
   const markAsRead = async (id: string) => {
     setNotifications(prev => prev.map(n => (n.id === id ? { ...n, is_read: true } : n)));

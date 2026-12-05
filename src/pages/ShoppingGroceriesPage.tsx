@@ -35,6 +35,7 @@ import { LiquidGlassCard } from '../components/ui/LiquidGlassCard';
 import { LiquidButton } from '../components/ui/LiquidButton';
 import { LiquidSkeleton, ListRowSkeleton } from '../components/ui/LiquidSkeleton';
 import { useToast } from '../context/ToastContext';
+import { useAuth } from '../context/AuthContext';
 import { useAppUpdate } from '../context/AppUpdateContext';
 import { CameraCaptureModal } from '../components/camera/CameraCaptureModal';
 import { playGivenMoneySound, playNotificationSound } from '../lib/soundEffects';
@@ -73,6 +74,7 @@ type MainCategoryFilter = 'all' | 'groceries' | 'shopping' | 'home_services';
 
 export const ShoppingGroceriesPage: React.FC = () => {
   const { showToast } = useToast();
+  const { user } = useAuth();
   const { isUpdateInstalled, latestVersion, openUpdateModal } = useAppUpdate();
 
   // State: List of shopping & home spends (clean slate)
@@ -120,7 +122,9 @@ export const ShoppingGroceriesPage: React.FC = () => {
       try {
         setIsLoadingServer(true);
         // 1. Fetch from Firestore first (persistent cloud backup)
-        const firestoreSpends = await getShoppingSpendsFromFirestore().catch(() => [] as ShoppingSpend[]);
+        const firestoreSpends = user?.id
+          ? await getShoppingSpendsFromFirestore(user.id).catch(() => [] as ShoppingSpend[])
+          : ([] as ShoppingSpend[]);
         // 2. Fetch from server API
         const serverSpends = await api.getShoppingSpends().catch(() => [] as ShoppingSpend[]);
 

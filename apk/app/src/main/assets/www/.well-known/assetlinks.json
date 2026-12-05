@@ -1,0 +1,23 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.financialfree.app",
+      "sha256_cert_fingerprints": [
+        "88:77:25:F6:73:23:A6:76:26:42:1B:CE:ED:30:17:2C:9E:8F:89:47:C3:30:2B:E3:2C:50:A9:5C:60:3B:A8:74",
+        "BB:93:60:92:01:5B:0F:EF:75:BE:B4:3D:7C:18:24:8D:41:76:A7:2A:B2:C5:B9:B7:04:1D:9C:FC:B0:8F:C4:57"
+      ]
+    }
+  },
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.financialfree.app.debug",
+      "sha256_cert_fingerprints": [
+        "BB:93:60:92:01:5B:0F:EF:75:BE:B4:3D:7C:18:24:8D:41:76:A7:2A:B2:C5:B9:B7:04:1D:9C:FC:B0:8F:C4:57"
+      ]
+    }
+  }
+]
