@@ -4181,7 +4181,7 @@ function isOriginAllowed(origin) {
   try {
     const u = new URL(origin);
     const host = u.hostname.toLowerCase();
-    if (host === "localhost" || host === "127.0.0.1" || host === "::1") return true;
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "appassets.androidplatform.net") return true;
     if (host.endsWith(".vercel.app") || host.endsWith(".run.app") || host.endsWith(".aistudio.google.com")) return true;
     const customDomain = (process.env.VITE_CUSTOM_APP_DOMAIN || process.env.APP_URL || "").trim();
     if (customDomain) {
@@ -4247,6 +4247,10 @@ function createApp() {
   app2.use(express.json({ limit: "10mb" }));
   app2.use(express.urlencoded({ extended: true, limit: "10mb" }));
   apiRouter.use((req, res, next) => {
+    const isActualApiRoute = req.baseUrl === "/api" || /^\/(auth|people|transactions|reminders|summary|analytics|reports|backup|database|admin|share|payment-requests|shopping-spends|notifications|support|crash-reports|app-update|offline-update|ai|git|health|download-|verify-hcaptcha)\b/i.test(req.path);
+    if (!isActualApiRoute) {
+      return next();
+    }
     const enforceInTest = req.headers["x-test-ratelimit"] === "1";
     if (process.env.NODE_ENV === "test" && !enforceInTest) {
       return next();
@@ -4254,7 +4258,7 @@ function createApp() {
     const clientIp = req.ip || req.headers["x-forwarded-for"] || "unknown";
     const isAuthEndpoint = req.path.startsWith("/auth/login") || req.path.startsWith("/auth/register") || req.path.startsWith("/auth/forgot-password") || req.path.startsWith("/auth/reset-password") || req.path.startsWith("/auth/claim-admin");
     const bucketKey = `${clientIp}:${isAuthEndpoint ? "auth" : "api"}`;
-    const limit = isAuthEndpoint ? 20 : 120;
+    const limit = isAuthEndpoint ? 20 : 300;
     const windowMs = 60 * 1e3;
     const now = Date.now();
     const existing = rateStore.get(bucketKey);

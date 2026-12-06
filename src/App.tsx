@@ -753,6 +753,7 @@ const MainApp: React.FC = () => {
 
 export function App() {
   const [showSplash, setShowSplash] = useState(true);
+  const handleSplashComplete = useCallback(() => setShowSplash(false), []);
 
   return (
     <PerformanceProvider>
@@ -766,7 +767,7 @@ export function App() {
                     <BiometricAuthProvider>
                       <AnimatePresence>
                         {showSplash && (
-                          <AppSplashScreen onComplete={() => setShowSplash(false)} />
+                          <AppSplashScreen onComplete={handleSplashComplete} />
                         )}
                       </AnimatePresence>
                       <MainApp />

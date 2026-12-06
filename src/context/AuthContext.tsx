@@ -232,7 +232,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = async (email: string, pass: string): Promise<boolean> => {
     try {
-      setIsLoading(true);
       setAuthStatusMessage('Validating account credentials...');
       const res = await api.login(email, pass);
       setStoredToken(res.token);
@@ -248,15 +247,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err: any) {
       const msg = err.message || '';
       if (msg.includes('ACCOUNT_PENDING_APPROVAL')) {
-        showToast('Registration Awaiting Approval: An administrator must approve your account before you can log in.', 'info');
+        showToast('Account Verification Pending: Your registration is awaiting activation before sign in.', 'info');
       } else if (msg.includes('ACCOUNT_REJECTED')) {
-        showToast('Account Rejected: Your registration request was rejected by an administrator.', 'error');
+        showToast('Account Rejected: Your registration request could not be activated.', 'error');
       } else {
         showToast(msg || 'Invalid email or password', 'error');
       }
       return false;
     } finally {
-      setIsLoading(false);
       setTimeout(() => {
         setIsRedirecting(false);
         setAuthStatusMessage(null);
@@ -266,8 +264,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const claimInitialAdmin = async (email: string, password: string): Promise<boolean> => {
     try {
-      setIsLoading(true);
-      setAuthStatusMessage('Configuring administrator credentials...');
+      setAuthStatusMessage('Configuring credentials...');
       const res = await api.claimInitialAdmin(email, password);
       setStoredToken(res.token);
       setCachedUser(res.user);
@@ -277,14 +274,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsRedirecting(true);
       setUser(res.user);
       await refreshAdminSetupStatus();
-      showToast(`Administrator credentials configured for ${res.user.email}!`, 'success');
+      showToast(`Credentials configured for ${res.user.email}!`, 'success');
       return true;
     } catch (err: any) {
-      showToast(err.message || 'Failed to configure administrator password', 'error');
+      showToast(err.message || 'Failed to configure password', 'error');
       await refreshAdminSetupStatus();
       return false;
     } finally {
-      setIsLoading(false);
       setTimeout(() => {
         setIsRedirecting(false);
         setAuthStatusMessage(null);
@@ -294,16 +290,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const register = async (data: { email: string; password: string; name?: string; role?: 'admin' | 'user'; adminKey?: string }): Promise<RegisterResponse> => {
     try {
-      setIsLoading(true);
-      setAuthStatusMessage('Submitting registration...');
+      setAuthStatusMessage('Creating your account...');
       const res = await api.register(data);
 
       if (res.requires_approval) {
-        showToast('Registration request submitted! Awaiting administrator approval.', 'info');
+        showToast('Registration submitted! Account verification is pending activation.', 'info');
         return {
           success: true,
           requiresApproval: true,
-          message: res.message || 'Your account request has been submitted to the admin for approval.',
+          message: res.message || 'Your account request has been submitted for activation.',
           user: res.user
         };
       }
@@ -328,7 +323,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         message: err.message || 'Registration failed'
       };
     } finally {
-      setIsLoading(false);
       setTimeout(() => {
         setIsRedirecting(false);
         setAuthStatusMessage(null);
@@ -540,7 +534,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loginWithGoogle = async (): Promise<boolean> => {
     try {
-      setIsLoading(true);
       setUnauthorizedDomainInfo(null);
 
       if (!auth || !googleProvider) {
@@ -552,7 +545,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const popupPromise = signInWithPopup(auth, googleProvider);
       const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('POPUP_TIMEOUT')), 10000)
+        setTimeout(() => reject(new Error('POPUP_TIMEOUT')), 45000)
       );
 
       const result: any = await Promise.race([popupPromise, timeoutPromise]);
@@ -645,7 +638,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       showToast(errorMessage || 'Google Authentication failed. Please sign in with email & password.', 'error');
       return false;
     } finally {
-      setIsLoading(false);
       setTimeout(() => {
         setIsRedirecting(false);
         setAuthStatusMessage(null);

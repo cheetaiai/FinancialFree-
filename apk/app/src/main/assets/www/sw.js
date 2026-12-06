@@ -93,7 +93,7 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "revision": "0b4587c3f79824b25883b84092f04def"
   }, {
     "url": "index.html",
-    "revision": "9149a818dff26bf9e6804ed7d7ae9112"
+    "revision": "2ef4e464d750e309b8a89dba9388973b"
   }, {
     "url": "favicon.png",
     "revision": "bd1018ebbb3201c2c912376f842788dc"
@@ -107,52 +107,52 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "url": "404.html",
     "revision": "aa209ba8f4a35a425c14960723f202ae"
   }, {
-    "url": "assets/vendor-pdf-CgI92xlT.js",
+    "url": "assets/vendor-pdf-D3_O-W-I.js",
     "revision": null
   }, {
     "url": "assets/vendor-motion-dqxZtb-e.js",
     "revision": null
   }, {
-    "url": "assets/vendor-icons-DTUE93Yb.js",
+    "url": "assets/vendor-icons-48bLKJfo.js",
     "revision": null
   }, {
-    "url": "assets/vendor-charts-D-0t2X0u.js",
+    "url": "assets/vendor-charts-DfCJZeiy.js",
     "revision": null
   }, {
     "url": "assets/purify.es-DedTAGkB.js",
     "revision": null
   }, {
-    "url": "assets/index.es-pE2WV8ri.js",
+    "url": "assets/index.es-BE8ajK_j.js",
     "revision": null
   }, {
-    "url": "assets/index-X9cZ5S1Z.js",
+    "url": "assets/index-DCio9Ee8.css",
     "revision": null
   }, {
-    "url": "assets/index-DTpNGNZF.css",
+    "url": "assets/index-CtvkroLi.js",
     "revision": null
   }, {
     "url": "assets/html2canvas.esm-QH1iLAAe.js",
     "revision": null
   }, {
-    "url": "assets/csvExport-B0XH3MDB.js",
+    "url": "assets/csvExport-SmvNaKf6.js",
     "revision": null
   }, {
-    "url": "assets/YearlySummaryPage-sw1TNQZF.js",
+    "url": "assets/YearlySummaryPage-CYkUHvTa.js",
     "revision": null
   }, {
-    "url": "assets/ShoppingGroceriesPage-EBhS_TRB.js",
+    "url": "assets/ShoppingGroceriesPage-Tg2ZrWK8.js",
     "revision": null
   }, {
-    "url": "assets/SettingsPage-DYEVjfhf.js",
+    "url": "assets/SettingsPage-eP8FliMr.js",
     "revision": null
   }, {
-    "url": "assets/ReportsPage-DYSEhLmR.js",
+    "url": "assets/ReportsPage-DElLFvTH.js",
     "revision": null
   }, {
-    "url": "assets/RemindersPage-Befa9fky.js",
+    "url": "assets/RemindersPage-DZHd17Ba.js",
     "revision": null
   }, {
-    "url": "assets/MonthlySummaryPage-B4yDBAVc.js",
+    "url": "assets/MonthlySummaryPage-DfvPLFhU.js",
     "revision": null
   }, {
     "url": "assets/aistudio/financialfree_cat_404_3cdc6f47.html",

@@ -17,9 +17,9 @@
 
 | Artifact | Size | SHA-256 |
 |---|---:|---|
-| `apk/dist/FinancialFree-v6.5.0-release.apk` | `19,004,029` B (`18.12 MiB`) | `95449dd370802de091e2789b14b80e5927a00571aba71bd53ecc5afa36f1f5de` |
-| `apk/dist/FinancialFree-v6.5.0-release.aab` | `8,164,303` B (`7.79 MiB`) | `813fc4db3de007772be597f88a3bdc315dad238d7241947169464c653c47062f` |
-| `apk/dist/FinancialFree-v6.5.0-debug.apk` | `21,162,954` B (`20.18 MiB`) | `44e3ee80d8b956dafbcda3084b0addfaceb1db573396d5194b545054ed932268` |
+| `apk/FinancialFree-v6.5.0-release.apk` | `18,997,725` B (`18.12 MiB`) | `fde4f277f666c84a6a367d3f849c570ac5c23c012250bc4b041a49d8081bd3ee` |
+| `apk/FinancialFree-v6.5.0-release.aab` | `8,165,240` B (`7.79 MiB`) | `3ecccec4df5ce3d5575c32be9e761b5ba3d6ac7d82627a2db3177cccd5af9c33` |
+| `apk/FinancialFree-v6.5.0-debug.apk` | `21,156,946` B (`20.18 MiB`) | `2a36946dcba9d315fa54f2921c31f8c7612710b557309272f88af2514901c0e0` |
 
 Store graphic assets are located in `apk/store-assets/`, and detailed verification reports are available in `reports/`.
 

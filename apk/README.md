@@ -2,22 +2,22 @@
 
 **Package**: `com.financialfree.app` | **Version**: `6.5.0` (`versionCode 60500`) | **Target SDK**: `35` (`minSdk 24`)
 
-## Release Binaries (`apk/dist/` & `apk/`)
+## Release Binaries (`apk/`)
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `FinancialFree-v6.5.0-release.apk` | `19,004,029` B (`18.12 MiB`) | `95449dd370802de091e2789b14b80e5927a00571aba71bd53ecc5afa36f1f5de` |
-| `FinancialFree-v6.5.0-release.aab` | `8,164,303` B (`7.79 MiB`) | `813fc4db3de007772be597f88a3bdc315dad238d7241947169464c653c47062f` |
-| `FinancialFree-v6.5.0-debug.apk` | `21,162,954` B (`20.18 MiB`) | `44e3ee80d8b956dafbcda3084b0addfaceb1db573396d5194b545054ed932268` |
+| `FinancialFree-v6.5.0-release.apk` | `18,997,725` B (`18.12 MiB`) | `fde4f277f666c84a6a367d3f849c570ac5c23c012250bc4b041a49d8081bd3ee` |
+| `FinancialFree-v6.5.0-release.aab` | `8,165,240` B (`7.79 MiB`) | `3ecccec4df5ce3d5575c32be9e761b5ba3d6ac7d82627a2db3177cccd5af9c33` |
+| `FinancialFree-v6.5.0-debug.apk` | `21,156,946` B (`20.18 MiB`) | `2a36946dcba9d315fa54f2921c31f8c7612710b557309272f88af2514901c0e0` |
 
 Verify checksums locally:
 ```bash
-cd apk/dist && sha256sum -c ../SHA256SUMS.txt
+cd apk && sha256sum -c SHA256SUMS.txt
 ```
 
 ## Certificate Fingerprints
-- **Release SHA-256**: `88:77:25:F6:73:23:A6:76:26:42:1B:CE:ED:30:17:2C:9E:8F:89:47:C3:30:2B:E3:2C:50:A9:5C:60:3B:A8:74`
-- **Debug SHA-256**: `BB:93:60:92:01:5B:0F:EF:75:BE:B4:3D:7C:18:24:8D:41:76:A7:2A:B2:C5:B9:B7:04:1D:9C:FC:B0:8F:C4:57`
+- **Release SHA-256**: `D8:FA:AF:F1:03:DB:10:36:F6:14:EC:D3:90:06:16:84:7E:43:03:74:98:D8:0B:D3:3C:7B:CC:3B:A0:4E:B7:99`
+- **Debug SHA-256**: `2E:2A:25:CC:87:5F:94:66:7F:61:E4:B5:CE:A1:B4:8C:97:51:1B:9E:86:19:E5:81:D9:E2:03:03:26:30:FD:D7`
 
 ## Building Release Binaries From Source
 Provide your keystore via environment variables (never commit `.jks`/`.keystore` files):

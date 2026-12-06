@@ -18,3 +18,18 @@
 6. **Static FPS / System Engine Banner Claims in `SettingsPage.tsx`**:
    - **Root Cause**: Unverified UI claims (`"120 FPS Liquid Glass"`, `"Verified Operational"`).
    - **Fix**: Replaced with factual product metadata (`FinancialFree v6.5.0 (60500)`, `com.financialfree.app`, `Web & Android`).
+7. **Dev Server HTTP 429 Burst Blocking & Android WebView Origin CORS (`server/app.ts`)**:
+   - **Root Cause**: `app.use(apiRouter)` mounted the sliding-window rate limiter on all paths including Vite dev ES module requests (`150+` module fetches on page load), triggering `HTTP 429` and breaking the opening/login UI. `https://appassets.androidplatform.net` was also missing from the CORS allowlist.
+   - **Fix**: Scoped the API rate limiter strictly to API paths, raised the general API window limit to `300 req/min` (keeping `20 req/min` on auth mutations), and added `appassets.androidplatform.net` to `isOriginAllowed()`.
+8. **Stale Dev Service Worker Cache Interception (`vite.config.ts`)**:
+   - **Root Cause**: `VitePWA` `devOptions.enabled` caused `dev-sw.js` to serve stale module/API responses during development.
+   - **Fix**: Disabled `devOptions.enabled` in `vite.config.ts` while retaining production Workbox PWA builds.
+9. **Login Screen Unmounting Mid-Sign-In & Administrator UI Cleanup (`src/pages/LoginPage.tsx`, `src/context/AuthContext.tsx`)**:
+   - **Root Cause**: Calling `setIsLoading(true)` inside `login`, `register`, and `loginWithGoogle` unmounted `<LoginPage />` in `MainApp` during active sign-in attempts; `LoginPage.tsx` also exposed an Administrator role picker/claim section and had a broken Create Account password toggle.
+   - **Fix**: Scoped `isLoading` strictly to boot session restoration, extended Google Sign-In popup timeout to `45s`, removed all Administrator UI/wording from `LoginPage.tsx` (preserving backend `/api/auth/claim-admin` and `SettingsPage` admin panel), and restored the `showRegPassword` visibility toggle.
+10. **Opening Splash Screen Choreography & Timer Reset (`src/components/common/AppSplashScreen.tsx`, `src/App.tsx`)**:
+   - **Root Cause**: Inline `onComplete` arrow callback re-triggered the splash timer effect on re-renders, interrupting the opening transition.
+   - **Fix**: Redesigned `AppSplashScreen.tsx` with a 3-stage opening sequence (1: centered logo entrance, 2: centered logo pulse, 3: logo slides left with `FinancialFree` revealing smoothly to its right) backed by `useCallback` + ref-stabilized completion timers and `pointer-events-none` on exit.
+11. **Android WebView Google OAuth Compatibility (`apk/app/src/main/java/com/financialfree/app/MainActivity.java`)**:
+   - **Root Cause**: Default WebView `; wv)` User-Agent token and unconfigured third-party cookie storage caused Google Sign-In consent pages inside the Android container to fail.
+   - **Fix**: Stripped `; wv)` / ` wv)` from WebView User-Agent and enabled `CookieManager` first-party and third-party cookies for `WebView`.

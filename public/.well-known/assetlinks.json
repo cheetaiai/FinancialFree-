@@ -5,8 +5,11 @@
       "namespace": "android_app",
       "package_name": "com.financialfree.app",
       "sha256_cert_fingerprints": [
+        "4C:0C:DD:0F:9A:EA:95:56:BA:B4:8B:AF:07:E2:8E:9B:08:F7:7C:E6:C4:85:4A:D4:D7:CD:A1:C1:CB:AE:2B:80",
         "88:77:25:F6:73:23:A6:76:26:42:1B:CE:ED:30:17:2C:9E:8F:89:47:C3:30:2B:E3:2C:50:A9:5C:60:3B:A8:74",
-        "BB:93:60:92:01:5B:0F:EF:75:BE:B4:3D:7C:18:24:8D:41:76:A7:2A:B2:C5:B9:B7:04:1D:9C:FC:B0:8F:C4:57"
+        "2E:2A:25:CC:87:5F:94:66:7F:61:E4:B5:CE:A1:B4:8C:97:51:1B:9E:86:19:E5:81:D9:E2:03:03:26:30:FD:D7",
+        "BB:93:60:92:01:5B:0F:EF:75:BE:B4:3D:7C:18:24:8D:41:76:A7:2A:B2:C5:B9:B7:04:1D:9C:FC:B0:8F:C4:57",
+        "D8:FA:AF:F1:03:DB:10:36:F6:14:EC:D3:90:06:16:84:7E:43:03:74:98:D8:0B:D3:3C:7B:CC:3B:A0:4E:B7:99"
       ]
     }
   },
@@ -16,6 +19,7 @@
       "namespace": "android_app",
       "package_name": "com.financialfree.app.debug",
       "sha256_cert_fingerprints": [
+        "2E:2A:25:CC:87:5F:94:66:7F:61:E4:B5:CE:A1:B4:8C:97:51:1B:9E:86:19:E5:81:D9:E2:03:03:26:30:FD:D7",
         "BB:93:60:92:01:5B:0F:EF:75:BE:B4:3D:7C:18:24:8D:41:76:A7:2A:B2:C5:B9:B7:04:1D:9C:FC:B0:8F:C4:57"
       ]
     }

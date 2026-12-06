@@ -12,13 +12,10 @@ import {
   Eye,
   EyeOff,
   ShieldAlert,
-  Shield,
-  CheckCircle2,
   X,
   Sparkles,
   Clock,
   RefreshCw,
-  Zap,
   Link2
 } from 'lucide-react';
 import { LiquidGlassCard } from '../components/ui/LiquidGlassCard';
@@ -26,7 +23,6 @@ import { LiquidButton } from '../components/ui/LiquidButton';
 import { AppLogo } from '../components/common/AppLogo';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
-import { AppUpdateModal } from '../components/update/AppUpdateModal';
 import { useAppUpdate } from '../context/AppUpdateContext';
 
 interface LoginPageProps {
@@ -43,8 +39,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const {
     login,
     register,
-    claimInitialAdmin,
-    adminSetupStatus,
     sendPasswordReset,
     loginWithGoogle,
     unauthorizedDomainInfo,
@@ -72,51 +66,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   // Register form state
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
-  const [regRole, setRegRole] = useState<'admin' | 'user'>('user');
-  const [regAdminKey, setRegAdminKey] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
 
   // Loading states
   const [isLoading, setIsLoading] = useState(false);
-
-  // First-time Admin Claim Setup state
-  const [showAdminClaimForm, setShowAdminClaimForm] = useState(false);
-  const [claimEmail, setClaimEmail] = useState('');
-  const [claimPassword, setClaimPassword] = useState('');
-  const [claimConfirmPassword, setClaimConfirmPassword] = useState('');
-
-  React.useEffect(() => {
-    if (adminSetupStatus?.requiresAdminClaim && adminSetupStatus.unclaimedAdminEmails.length > 0 && !claimEmail) {
-      setClaimEmail(adminSetupStatus.unclaimedAdminEmails[0]);
-    }
-  }, [adminSetupStatus, claimEmail]);
-
-  const handleClaimAdminSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isLoading) return;
-    if (!claimEmail.trim()) {
-      showToast('Select an administrator email address.', 'error');
-      return;
-    }
-    if (claimPassword.trim().length < 8) {
-      showToast('Administrator password must be at least 8 characters long.', 'error');
-      return;
-    }
-    if (claimPassword !== claimConfirmPassword) {
-      showToast('Passwords do not match.', 'error');
-      return;
-    }
-    setIsLoading(true);
-    const ok = await claimInitialAdmin(claimEmail.trim(), claimPassword.trim());
-    setIsLoading(false);
-    if (ok) {
-      setShowAdminClaimForm(false);
-      setClaimPassword('');
-      setClaimConfirmPassword('');
-    }
-  };
 
   // Forgot Password modal states
   const [isForgotModalOpen, setIsForgotModalOpen] = useState(false);
@@ -154,14 +109,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       setIsCheckingApproval(true);
       const res = await api.checkApprovalStatus(pendingApprovalInfo.email);
       if (res.status === 'approved') {
-        showToast('🎉 Your account has been approved by the administrator! You can now sign in.', 'success');
+        showToast('Your account is now active! You can sign in.', 'success');
         setEmail(pendingApprovalInfo.email);
         setPendingApprovalInfo(null);
         setAuthMode('login');
       } else if (res.status === 'rejected') {
-        showToast('Your registration request was rejected by an administrator.', 'error');
+        showToast('Your registration request could not be activated.', 'error');
       } else {
-        showToast('Your registration is still awaiting administrator approval. Please check again shortly.', 'info');
+        showToast('Your account verification is still pending. Please check again shortly.', 'info');
       }
     } catch {
       showToast('Could not reach verification server. Please retry.', 'error');
@@ -188,7 +143,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           setPendingApprovalInfo({
             name: check.name || email.trim().split('@')[0],
             email: email.trim(),
-            submittedAt: 'Awaiting administrator approval'
+            submittedAt: 'Pending activation'
           });
         }
       } catch {
@@ -212,11 +167,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       return;
     }
 
-    if (regRole === 'admin' && !regAdminKey.trim()) {
-      showToast('Admin Key is required when selecting the Administrator role.', 'error');
-      return;
-    }
-
     if (regPassword.length < 6) {
       showToast('Password must be at least 6 characters long.', 'error');
       return;
@@ -232,8 +182,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       email: regEmail.trim(),
       password: regPassword,
       name: regName.trim(),
-      role: regRole,
-      adminKey: regAdminKey.trim()
+      role: 'user'
     });
 
     if (regResult.success) {
@@ -362,10 +311,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   <Clock size={28} className="animate-pulse" />
                 </div>
                 <h3 className="text-base font-black text-slate-900 dark:text-white">
-                  Registration Awaiting Approval
+                  Account Verification Pending
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-300 max-w-xs mx-auto">
-                  Your account request has been submitted to the administrator. Once approved, you can log in immediately.
+                  Your registration request has been submitted and is awaiting activation. Once activated, you can sign in immediately.
                 </p>
               </div>
 
@@ -386,7 +335,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   <span className="font-semibold text-slate-600 dark:text-slate-400">Current Status</span>
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                    <span>Pending Admin Approval</span>
+                    <span>Pending Activation</span>
                   </span>
                 </div>
               </div>
@@ -400,7 +349,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   icon={<RefreshCw size={15} className={isCheckingApproval ? 'animate-spin' : ''} />}
                   className="w-full font-bold text-slate-800 dark:text-slate-100"
                 >
-                  {isCheckingApproval ? 'Checking Approval Status...' : 'Check Approval Status Now'}
+                  {isCheckingApproval ? 'Checking Account Status...' : 'Check Activation Status'}
                 </LiquidButton>
 
                 <button
@@ -498,78 +447,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </div>
               )}
 
-              {adminSetupStatus?.requiresAdminClaim && (
-                <div className="p-3.5 rounded-2xl bg-emerald-500/12 border border-emerald-500/30 text-xs space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2 text-emerald-900 dark:text-emerald-200">
-                      <KeyRound size={16} className="text-emerald-500 shrink-0 mt-0.5" />
-                      <div>
-                        <div className="font-bold">First-Time Administrator Setup Required</div>
-                        <p className="text-[11px] opacity-90 mt-0.5">
-                          No server admin key is set yet. Set your initial administrator password once to activate admin login and lock bootstrap setup.
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowAdminClaimForm(prev => !prev)}
-                      className="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shrink-0 cursor-pointer"
-                    >
-                      {showAdminClaimForm ? 'Close' : 'Set Admin Password'}
-                    </button>
-                  </div>
-
-                  {showAdminClaimForm && (
-                    <div className="pt-2 border-t border-emerald-500/20 space-y-2.5">
-                      <div>
-                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
-                          Authorized Admin Email
-                        </label>
-                        <select
-                          value={claimEmail}
-                          onChange={e => setClaimEmail(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 text-xs font-mono text-slate-900 dark:text-white"
-                        >
-                          {(adminSetupStatus.unclaimedAdminEmails || []).map(addr => (
-                            <option key={addr} value={addr}>{addr}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input
-                          type="password"
-                          value={claimPassword}
-                          onChange={e => setClaimPassword(e.target.value)}
-                          placeholder="New password (min 8 chars)"
-                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 text-xs text-slate-900 dark:text-white"
-                        />
-                        <input
-                          type="password"
-                          value={claimConfirmPassword}
-                          onChange={e => setClaimConfirmPassword(e.target.value)}
-                          placeholder="Confirm admin password"
-                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 text-xs text-slate-900 dark:text-white"
-                        />
-                      </div>
-                      <LiquidButton
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        isLoading={isLoading}
-                        onClick={handleClaimAdminSubmit}
-                        className="w-full bg-emerald-600 hover:bg-emerald-500"
-                      >
-                        Activate Admin Account &amp; Sign In
-                      </LiquidButton>
-                    </div>
-                  )}
-                </div>
-              )}
-
               <div className="p-3 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2.5">
                 <ShieldCheck size={16} className="text-blue-500 shrink-0 mt-0.5" />
                 <div className="leading-relaxed">
-                  <strong>Secure Sign In:</strong> Sign in with your approved account credentials or Google Account.
+                  <strong>Secure Sign In:</strong> Sign in with your account email &amp; password or Google Account.
                 </div>
               </div>
 
@@ -584,7 +465,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     required
                     value={email}
                     onChange={e => setEmail(e.target.value)}
-                    placeholder="user@financialfree.com or admin@..."
+                    placeholder="you@example.com"
                     autoComplete="email"
                     className="w-full pl-10 pr-4 py-2.5 rounded-2xl liquid-glass-secondary border border-slate-200/70 dark:border-white/10 text-slate-900 dark:text-white text-sm font-medium glass-input"
                   />
@@ -673,16 +554,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             </form>
           )}
 
-          {/* AUTH FORM: REGISTER (FULL NAME, EMAIL, ROLE, PASSWORD, ADMIN KEY - NO PHONE, NO HCAPTCHA) */}
+          {/* AUTH FORM: REGISTER */}
           {authMode === 'register' && (
             <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
-              <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
-                <Shield size={16} className="text-amber-500 shrink-0 mt-0.5" />
-                <div className="leading-relaxed">
-                  <strong>Account Access:</strong> Standard accounts wait for Administrator approval unless auto-approved by workspace policy. Administrator accounts require the server-configured Admin Setup Key.
-                </div>
-              </div>
-
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1 ml-1">
                   Full Name
@@ -694,7 +568,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     required
                     value={regName}
                     onChange={e => setRegName(e.target.value)}
-                    placeholder="Administrator or User Name"
+                    placeholder="Your full name"
                     autoComplete="name"
                     className="w-full pl-10 pr-4 py-2.5 rounded-2xl liquid-glass-secondary border border-slate-200/70 dark:border-white/10 text-slate-900 dark:text-white text-sm font-medium glass-input"
                   />
@@ -712,74 +586,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     required
                     value={regEmail}
                     onChange={e => setRegEmail(e.target.value)}
-                    placeholder="user@financialfree.com"
+                    placeholder="you@example.com"
                     autoComplete="email"
                     className="w-full pl-10 pr-4 py-2.5 rounded-2xl liquid-glass-secondary border border-slate-200/70 dark:border-white/10 text-slate-900 dark:text-white text-sm font-medium glass-input"
                   />
                 </div>
-              </div>
-
-              {/* ROLE SELECTION */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1 ml-1">
-                  Account Role Selection
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setRegRole('admin')}
-                    className={`py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-                      regRole === 'admin'
-                        ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
-                        : 'liquid-glass-secondary border-slate-200/70 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    <ShieldCheck size={14} />
-                    <span>Administrator</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRegRole('user')}
-                    className={`py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-                      regRole === 'user'
-                        ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
-                        : 'liquid-glass-secondary border-slate-200/70 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    <UserIcon size={14} />
-                    <span>Standard User</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* ADMIN AUTHORIZATION KEY (REQUIRED IF SELECTING ADMIN ROLE) */}
-              <div>
-                <div className="flex items-center justify-between mb-1 ml-1">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Admin Key {regRole === 'admin' ? '(Required for Admin Role)' : '(Optional for Standard Users)'}
-                  </label>
-                  {regRole === 'admin' && (
-                    <span className="text-[10px] text-amber-500 font-bold">Required for Admin</span>
-                  )}
-                </div>
-                <div className="relative">
-                  <KeyRound size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="password"
-                    required={regRole === 'admin'}
-                    value={regAdminKey}
-                    onChange={e => setRegAdminKey(e.target.value)}
-                    placeholder={regRole === 'admin' ? 'Enter server Admin Setup Key' : 'Optional Admin Setup Key'}
-                    className={`w-full pl-10 pr-4 py-2.5 rounded-2xl liquid-glass-secondary border ${
-                      regRole === 'admin' ? 'border-amber-500/40 bg-amber-500/5' : 'border-slate-200/70 dark:border-white/10'
-                    } text-slate-900 dark:text-white text-sm font-medium glass-input`}
-                  />
-                </div>
-                <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 ml-1">
-                  {regRole === 'admin'
-                    ? 'Required when selecting Administrator: Enter master Admin Key or existing admin credentials.'
-                    : 'Standard user creation does not require an admin key.'}
-                </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -795,8 +606,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                       value={regPassword}
                       onChange={e => setRegPassword(e.target.value)}
                       placeholder="Min 6 chars"
-                      className="w-full pl-9 pr-3 py-2 rounded-2xl liquid-glass-secondary border border-slate-200/70 dark:border-white/10 text-slate-900 dark:text-white text-xs font-medium glass-input"
+                      className="w-full pl-9 pr-9 py-2 rounded-2xl liquid-glass-secondary border border-slate-200/70 dark:border-white/10 text-slate-900 dark:text-white text-xs font-medium glass-input"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowRegPassword(prev => !prev)}
+                      aria-label={showRegPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      {showRegPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
                   </div>
                 </div>
 
@@ -821,7 +640,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               <div className="p-3 rounded-2xl liquid-glass-secondary border border-emerald-500/25 text-[11px] text-slate-600 dark:text-slate-300 flex items-start gap-2">
                 <ShieldCheck size={14} className="text-emerald-500 shrink-0 mt-0.5" />
                 <span>
-                  Accounts are protected by PBKDF2 password hashing, Firebase Authentication, and Administrator RBAC.
+                  Accounts are protected by PBKDF2 password hashing and Firebase Authentication.
                 </span>
               </div>
 
@@ -833,7 +652,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 className="w-full mt-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 cursor-pointer"
                 icon={<ArrowRight size={18} />}
               >
-                Create Account & Enter App
+                Create Account
               </LiquidButton>
             </form>
           )}
@@ -849,13 +668,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 className="inline-flex items-center gap-1.5 text-xs text-blue-600 dark:text-blue-400 hover:underline font-semibold cursor-pointer"
               >
                 <Compass size={14} />
-                <span>View 3-Step App Overview & Features</span>
+                <span>View 3-Step App Overview &amp; Features</span>
               </button>
             </div>
           )}
 
           <div className="mt-5 text-center text-[11px] text-slate-400 dark:text-slate-500">
-            Protected by PBKDF2 hash encryption & role-based administrator security
+            Protected by PBKDF2 password encryption &amp; Firebase Authentication
           </div>
         </LiquidGlassCard>
       </motion.div>
@@ -893,7 +712,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
                     {forgotStep === 'request'
-                      ? 'Enter your administrator email to receive a recovery code'
+                      ? 'Enter your account email to receive a recovery code'
                       : `Enter the 6-digit code sent to ${forgotEmail}`}
                   </p>
                 </div>
@@ -912,7 +731,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         required
                         value={forgotEmail}
                         onChange={e => setForgotEmail(e.target.value)}
-                        placeholder="admin@financialfree.com"
+                        placeholder="you@example.com"
                         className="w-full pl-10 pr-4 py-2.5 rounded-2xl liquid-glass-secondary border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white text-sm font-medium glass-input"
                       />
                     </div>

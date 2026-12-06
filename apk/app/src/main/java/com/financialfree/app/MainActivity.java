@@ -412,6 +412,12 @@ public class MainActivity extends AppCompatActivity {
         settings.setAllowContentAccess(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        String defaultUa = settings.getUserAgentString();
+        if (defaultUa != null) {
+            settings.setUserAgentString(defaultUa.replace("; wv)", ")").replace(" wv)", ")"));
+        }
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
         applyNetworkCachePolicy();
 
         webView.addJavascriptInterface(new FinancialFreeAndroidBridge(this), "FinancialFreeAndroid");

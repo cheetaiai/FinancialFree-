@@ -452,4 +452,217 @@ describe('FinancialFree v6.5.0 API & Security Suite', () => {
     expect(saw429).toBe(true);
     expect(Number(retryAfterHeader)).toBeGreaterThanOrEqual(1);
   });
+
+  it('supports person edits, repayments, transaction edits/deletion, reminder status, and search filters', async () => {
+    const updPerson = await api(`/api/people/${userAPersonId}`, {
+      method: 'PUT',
+      token: userAToken,
+      body: { full_name: 'Vikram Verified Contact', notes: 'Primary travel partner' }
+    });
+    expect(updPerson.status).toBe(200);
+    expect(updPerson.json.full_name).toBe('Vikram Verified Contact');
+
+    // Over-repayment guard (> 4500 balance) must reject with 400
+    const overReturn = await api('/api/transactions', {
+      method: 'POST',
+      token: userAToken,
+      body: { person_id: userAPersonId, amount: 9000, transaction_type: 'returned', transaction_date: '2026-12-05', payment_method: 'UPI' }
+    });
+    expect(overReturn.status).toBe(400);
+
+    // Partial repayment (1500) succeeds and updates balance to 3000
+    const partReturn = await api('/api/transactions', {
+      method: 'POST',
+      token: userAToken,
+      body: { person_id: userAPersonId, amount: 1500, transaction_type: 'returned', transaction_date: '2026-12-05', payment_method: 'UPI' }
+    });
+    expect(partReturn.status).toBe(201);
+
+    const txSearch = await api('/api/transactions?search=Vikram', { token: userAToken });
+    expect(txSearch.status).toBe(200);
+    expect(txSearch.json.length).toBeGreaterThanOrEqual(2);
+
+    const updTx = await api(`/api/transactions/${partReturn.json.id}`, {
+      method: 'PUT',
+      token: userAToken,
+      body: { amount: 2000, notes: 'Updated repayment note' }
+    });
+    expect(updTx.status).toBe(200);
+    expect(updTx.json.amount).toBe(2000);
+
+    const dashAfter = await api('/api/analytics/dashboard', { token: userAToken });
+    expect(dashAfter.status).toBe(200);
+    expect(dashAfter.json.total_pending).toBe(2500);
+
+    const remStatus = await api(`/api/reminders/${userAReminderId}/status`, {
+      method: 'PATCH',
+      token: userAToken,
+      body: { status: 'completed' }
+    });
+    expect(remStatus.status).toBe(200);
+
+    const delTx = await api(`/api/transactions/${partReturn.json.id}`, {
+      method: 'DELETE',
+      token: userAToken
+    });
+    expect(delTx.status).toBe(200);
+  });
+
+  it('supports periods, monthly/yearly/FY analytics, weekly report, database integrity, and backup export/import', async () => {
+    const periods = await api('/api/analytics/periods', { token: userAToken });
+    expect(periods.status).toBe(200);
+
+    const monthly = await api('/api/analytics/monthly?year=2026&month=12', { token: userAToken });
+    expect(monthly.status).toBe(200);
+
+    const yearly = await api('/api/analytics/yearly?year=2026', { token: userAToken });
+    expect(yearly.status).toBe(200);
+
+    const fy = await api('/api/analytics/financial-year?fy=2026-2027', { token: userAToken });
+    expect(fy.status).toBe(200);
+
+    const weekly = await api('/api/reports/weekly-summary', { token: userAToken });
+    expect(weekly.status).toBe(200);
+
+    const weeklyEmail = await api('/api/reports/send-weekly-email', {
+      method: 'POST',
+      token: userAToken,
+      body: { recipientEmail: 'usera@financialfree.test' }
+    });
+    expect(weeklyEmail.status).toBe(200);
+    expect(weeklyEmail.json.success).toBe(true);
+    expect(weeklyEmail.json.emailPreview.subject).toContain('FinancialFree');
+
+    const dbStatus = await api('/api/database/status', { token: userAToken });
+    expect(dbStatus.status).toBe(200);
+    expect(dbStatus.json.status).toBe('online');
+
+    const integrity = await api('/api/database/integrity-check', { token: userAToken });
+    expect(integrity.status).toBe(200);
+
+    const exported = await api('/api/backup/export', { token: userAToken });
+    expect(exported.status).toBe(200);
+    expect(Array.isArray(exported.json.people)).toBe(true);
+    expect(exported.json.people.some((p: any) => p.id === userAPersonId)).toBe(true);
+
+    const imported = await api('/api/backup/import', {
+      method: 'POST',
+      token: userAToken,
+      body: exported.json
+    });
+    expect(imported.status).toBe(200);
+    expect(imported.json.success).toBe(true);
+  });
+
+  it('supports admin notifications, read state, crash reports, support tickets, audit logs, and app update endpoints', async () => {
+    const notifCreate = await api('/api/admin/notifications', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        title: 'Scheduled Maintenance Notice',
+        body: 'FinancialFree v6.5.0 sync service verified cleanly.',
+        category: 'announcements',
+        targetUserId: 'all',
+        priority: 'normal'
+      }
+    });
+    expect(notifCreate.status).toBe(201);
+    const notifId = notifCreate.json.notification.id;
+
+    const userNotifs = await api('/api/notifications', { token: userAToken });
+    expect(userNotifs.status).toBe(200);
+    expect(userNotifs.json.notifications.some((n: any) => n.id === notifId)).toBe(true);
+
+    const markRead = await api(`/api/notifications/${notifId}/read`, {
+      method: 'POST',
+      token: userAToken
+    });
+    expect(markRead.status).toBe(200);
+    expect(markRead.json.success).toBe(true);
+
+    const crashRes = await api('/api/crash-reports', {
+      method: 'POST',
+      token: userAToken,
+      body: { message: 'Handled network timeout test', appVersion: '6.5.0', platform: 'web' }
+    });
+    expect(crashRes.status).toBe(201);
+
+    const adminCrashes = await api('/api/admin/crash-reports', { token: adminToken });
+    expect(adminCrashes.status).toBe(200);
+    expect(adminCrashes.json.reports.length).toBeGreaterThanOrEqual(1);
+
+    const ticketRes = await api('/api/support/tickets', {
+      method: 'POST',
+      token: userAToken,
+      body: { subject: 'UPI chooser verification', message: 'Testing support ticket flow' }
+    });
+    expect(ticketRes.status).toBe(201);
+
+    const adminOverview = await api('/api/admin/overview', { token: adminToken });
+    expect(adminOverview.status).toBe(200);
+
+    const auditLogs = await api('/api/admin/audit-logs', { token: adminToken });
+    expect(auditLogs.status).toBe(200);
+    expect(Array.isArray(auditLogs.json.logs)).toBe(true);
+
+    const updateInfo = await api('/api/app-update/info');
+    expect(updateInfo.status).toBe(200);
+    expect(updateInfo.json.latestVersion).toBe('6.5.0');
+
+    const updateAck = await api('/api/app-update/acknowledge', { method: 'POST' });
+    expect(updateAck.status).toBe(200);
+    expect(updateAck.json.success).toBe(true);
+  });
+
+  it('supports profile update, forgot/reset password, change password, and own-account deletion', async () => {
+    const profRes = await api('/api/auth/profile', {
+      method: 'PUT',
+      token: userBToken,
+      body: { name: 'User Beta Updated', upi_id: 'userbeta@okicici' }
+    });
+    expect(profRes.status).toBe(200);
+    expect(profRes.json.user.name).toBe('User Beta Updated');
+
+    const forgotRes = await api('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { email: 'userb@financialfree.test' }
+    });
+    expect(forgotRes.status).toBe(200);
+    expect(typeof forgotRes.json.code).toBe('string');
+
+    const resetRes = await api('/api/auth/reset-password', {
+      method: 'POST',
+      body: { email: 'userb@financialfree.test', code: forgotRes.json.code, newPassword: 'UserBReset#650' }
+    });
+    expect(resetRes.status).toBe(200);
+    expect(resetRes.json.success).toBe(true);
+
+    const reloginB = await api('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'userb@financialfree.test', password: 'UserBReset#650' }
+    });
+    expect(reloginB.status).toBe(200);
+    const freshTokenB = reloginB.json.token;
+
+    const changePwd = await api('/api/auth/change-password', {
+      method: 'POST',
+      token: freshTokenB,
+      body: { currentPassword: 'UserBReset#650', newPassword: 'UserBChanged#650' }
+    });
+    expect(changePwd.status).toBe(200);
+    expect(changePwd.json.success).toBe(true);
+
+    const delAcc = await api('/api/auth/account', {
+      method: 'DELETE',
+      token: freshTokenB
+    });
+    expect(delAcc.status).toBe(200);
+    expect(delAcc.json.success).toBe(true);
+
+    const deadLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'userb@financialfree.test', password: 'UserBChanged#650' }
+    });
+    expect(deadLogin.status).toBe(401);
+  });
 });
