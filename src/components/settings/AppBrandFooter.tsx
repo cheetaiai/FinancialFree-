@@ -1,14 +1,12 @@
 import React, { useState } from 'react';
 import { AppLegalPoliciesModal, LegalPolicyTab } from '../legal/AppLegalPoliciesModal';
 import { playTickSound } from '../../lib/soundEffects';
-import { useAppUpdate } from '../../context/AppUpdateContext';
 
 interface AppBrandFooterProps {
   className?: string;
 }
 
 export const AppBrandFooter: React.FC<AppBrandFooterProps> = ({ className = '' }) => {
-  const { isUpdateInstalled, latestVersion, currentVersion } = useAppUpdate();
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedTab, setSelectedTab] = useState<LegalPolicyTab>('terms');
 
@@ -94,10 +92,10 @@ export const AppBrandFooter: React.FC<AppBrandFooterProps> = ({ className = '' }
           </button>
         </div>
 
-        {/* Clean Version Number (Dynamic Pre/Post Update) */}
+        {/* Static Version Number */}
         <div className="pt-1">
           <span className="font-mono text-xs sm:text-sm font-semibold text-slate-500 dark:text-slate-400 tracking-wider">
-            {isUpdateInstalled ? latestVersion : currentVersion}
+            6.6.0
           </span>
         </div>
       </div>

@@ -36,7 +36,6 @@ import { LiquidButton } from '../components/ui/LiquidButton';
 import { LiquidSkeleton, ListRowSkeleton } from '../components/ui/LiquidSkeleton';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
-import { useAppUpdate } from '../context/AppUpdateContext';
 import { CameraCaptureModal } from '../components/camera/CameraCaptureModal';
 import { playGivenMoneySound, playNotificationSound } from '../lib/soundEffects';
 import { sendAppNotification } from '../lib/notifications';
@@ -75,7 +74,6 @@ type MainCategoryFilter = 'all' | 'groceries' | 'shopping' | 'home_services';
 export const ShoppingGroceriesPage: React.FC = () => {
   const { showToast } = useToast();
   const { user } = useAuth();
-  const { isUpdateInstalled, latestVersion, openUpdateModal } = useAppUpdate();
 
   // State: List of shopping & home spends (clean slate)
   const [spends, setSpends] = useState<ShoppingSpend[]>(() => {
@@ -639,20 +637,6 @@ export const ShoppingGroceriesPage: React.FC = () => {
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
               Daily Living Hub
             </span>
-            {isUpdateInstalled ? (
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25">
-                ✓ {latestVersion} Pro AI Scanner Unlocked
-              </span>
-            ) : (
-              <button
-                type="button"
-                onClick={openUpdateModal}
-                className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer"
-                title="Download offline update to unlock v6.5.0 Pro enhancements"
-              >
-                ✨ {latestVersion} Offline Update Available • Unlock Pro
-              </button>
-            )}
           </div>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
             Track daily groceries, supermarket restocks, personal shopping & home services expenses separately with zero data loss.

@@ -38,14 +38,11 @@ import { UserProfileCard } from '../components/settings/UserProfileCard';
 import { AdminUserManagementCard } from '../components/settings/AdminUserManagementCard';
 import { BudgetSettingsCard } from '../components/budget/BudgetSettingsCard';
 import { DeviceAccessSettingsCard } from '../components/settings/DeviceAccessSettingsCard';
-import { AppUpdateSettingsCard } from '../components/settings/AppUpdateSettingsCard';
 import { AudioFxSettingsCard } from '../components/settings/AudioFxSettingsCard';
 import { GoogleDriveHardwareCard } from '../components/settings/GoogleDriveHardwareCard';
 import { DevicePermissionsCard } from '../components/settings/DevicePermissionsCard';
-import { LiquidGlassVersionCard } from '../components/settings/LiquidGlassVersionCard';
 import { CacheMemoryNetworkCard } from '../components/settings/CacheMemoryNetworkCard';
 import { AppBrandFooter } from '../components/settings/AppBrandFooter';
-import { useAppUpdate } from '../context/AppUpdateContext';
 import { BackupData } from '../types';
 import { Compass, Sparkles, UserCheck, LogOut, Bot, MessageSquare, Copy, Check } from 'lucide-react';
 
@@ -63,7 +60,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onLogoutRequest
 }) => {
   const { user, changePassword, logout } = useAuth();
-  const { openUpdateModal } = useAppUpdate();
   const [copiedAccountNo, setCopiedAccountNo] = useState(false);
   const [isLocalLogoutConfirmOpen, setIsLocalLogoutConfirmOpen] = useState(false);
   const { theme, setTheme } = useTheme();
@@ -643,9 +639,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       </LiquidGlassCard>
       )}
 
-      {/* Software Updates & Version Card (Over-The-Air Update Engine) */}
-      {(activeTab === 'all' || activeTab === 'admin') && <AppUpdateSettingsCard />}
-
       {/* Hardware & Vault Storage Access (Camera & Storage Persistence) */}
       {(activeTab === 'all' || activeTab === 'security') && <DeviceAccessSettingsCard />}
 
@@ -691,7 +684,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <div className="pt-2 border-t border-slate-200/50 dark:border-white/10">
               <div className="text-xs text-slate-500">Authorized Master Email</div>
               <div className="text-sm font-bold text-slate-900 dark:text-white font-mono">
-                {user?.email || 'Financial@free.com'}
+                {user?.email || '—'}
               </div>
             </div>
             <div className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 pt-1">
@@ -918,7 +911,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       FinancialFree
                     </span>
                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-gradient-to-r from-emerald-500/20 via-teal-500/20 to-blue-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 shadow-xs backdrop-blur-md">
-                      v6.5.0 Release
+                      v6.6.0 Release
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -937,14 +930,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <AlertTriangle size={12} className="text-amber-500" />
                   <span>Test 404 Screen</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={openUpdateModal}
-                  className="px-3 py-1.5 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 text-blue-600 dark:text-blue-300 border border-blue-500/30 text-[11px] font-black transition-all flex items-center gap-1.5 cursor-pointer backdrop-blur-sm shadow-xs active:scale-95"
-                >
-                  <Sparkles size={12} className="text-blue-500" />
-                  <span>Update Center</span>
-                </button>
               </div>
             </div>
 
@@ -952,7 +937,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 pt-3 border-t border-slate-200/50 dark:border-white/10 text-[10px]">
               <div className="p-2 rounded-xl bg-white/40 dark:bg-white/5 border border-white/20 dark:border-white/5 flex flex-col">
                 <span className="text-slate-400 uppercase tracking-wider font-bold text-[9px]">Build Version</span>
-                <span className="font-black text-slate-800 dark:text-slate-200 font-mono mt-0.5">v6.5.0 (60500)</span>
+                <span className="font-black text-slate-800 dark:text-slate-200 font-mono mt-0.5">v6.6.0 (60600)</span>
               </div>
               <div className="p-2 rounded-xl bg-white/40 dark:bg-white/5 border border-white/20 dark:border-white/5 flex flex-col">
                 <span className="text-slate-400 uppercase tracking-wider font-bold text-[9px]">Storage Mode</span>
@@ -975,10 +960,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </LiquidGlassCard>
 
-        {/* LAST SETTINGS CARD: LIQUID-GLASS v6.5.0 VERSION & ADMIN DIAGNOSTICS CARD */}
-        {(activeTab === 'all' || activeTab === 'admin') && <LiquidGlassVersionCard />}
-
-        {/* PAYTM-STYLE LEGAL POLICIES & BRAND FOOTER (LAST SPACE IN SETTINGS) */}
+        {/* Legal Policies & Brand Footer */}
         <AppBrandFooter />
 
       {/* Confirmation Dialog for Local Sign Out */}

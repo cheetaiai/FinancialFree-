@@ -14,15 +14,14 @@ service cloud.firestore {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9._-]+$');
     }
 
+    // Admin authorization relies strictly on Firebase custom claims or trusted server-managed role docs.
+    // Never authorize administrators using hardcoded email comparisons.
     function isAdmin() {
       return isSignedIn() && (
+        request.auth.token.admin == true ||
+        request.auth.token.role == 'admin' ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin') ||
-        (request.auth.token.email_verified == true &&
-         request.auth.token.email in [
-           'startup.cheetaiaistudio.com@gmail.com',
-           'noorjahan77027@gmail.com'
-         ])
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
       );
     }
 
@@ -41,9 +40,19 @@ service cloud.firestore {
         (request.resource.data.role == 'user' || isAdmin());
       allow update: if isAdmin() || (
         isOwner(userId) &&
-        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'approval_status']))
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'approval_status', 'admin_claimed']))
       );
       allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    // FCM device tokens: owner-only registration, admins can read for targeted push delivery
+    match /fcm_tokens/{tokenId} {
+      allow read: if (isSignedIn() && resource.data.user_id == request.auth.uid) || isAdmin();
+      allow create, update: if isSignedIn() && isValidId(tokenId) &&
+        request.resource.data.user_id == request.auth.uid &&
+        request.resource.data.token is string &&
+        request.resource.data.token.size() > 10;
+      allow delete: if (isSignedIn() && resource.data.user_id == request.auth.uid) || isAdmin();
     }
 
     // People / Borrowers Directory: strictly scoped to owner or admin
@@ -75,7 +84,7 @@ service cloud.firestore {
       allow update, delete: if (isSignedIn() && resource.data.user_id == request.auth.uid) || isAdmin();
     }
 
-    // Shopping & AI Verified Product Scans: owner or admin scoped
+    // Shopping & Product Scans: owner or admin scoped
     match /shopping/{spendId} {
       allow read: if (isSignedIn() && resource.data.user_id == request.auth.uid) || isAdmin();
       allow create: if isSignedIn() && isValidId(spendId) &&
@@ -132,7 +141,7 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Crash Reports: signed-in create, admin triage
+    // Crash / Error Logs: signed-in create, admin triage
     match /crash_reports/{reportId} {
       allow create: if isSignedIn() && isValidId(reportId);
       allow read, update, delete: if isAdmin();
@@ -149,7 +158,12 @@ service cloud.firestore {
       allow read, write: if isAdmin() || isRecordOwner();
     }
 
-    // App Metadata / public version checks
+    // Application Settings & Metadata: read public non-secret config, admin-only write
+    match /app_settings/{settingId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
     match /app_metadata/{metaId} {
       allow read: if true;
       allow write: if isAdmin();

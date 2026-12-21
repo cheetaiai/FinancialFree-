@@ -9,7 +9,8 @@ import {
   AdminAuditLog,
   AdminOverviewMetrics,
   CrashReport,
-  SupportTicket
+  SupportTicket,
+  AppSettings
 } from '../../types';
 import {
   adminApproveUserInFirestore,
@@ -45,7 +46,8 @@ import {
   BarChart3,
   FileSearch,
   Bug,
-  LifeBuoy
+  LifeBuoy,
+  Settings as SettingsIcon
 } from 'lucide-react';
 import { LiquidGlassCard } from '../ui/LiquidGlassCard';
 import { LiquidButton } from '../ui/LiquidButton';
@@ -82,12 +84,14 @@ export const AdminUserManagementCard: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const [adminOpTab, setAdminOpTab] = useState<'users' | 'overview' | 'push' | 'audit' | 'tickets'>('users');
+  const [adminOpTab, setAdminOpTab] = useState<'users' | 'overview' | 'push' | 'audit' | 'tickets' | 'settings'>('users');
   const [overview, setOverview] = useState<AdminOverviewMetrics | null>(null);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [crashReports, setCrashReports] = useState<CrashReport[]>([]);
   const [ticketNotes, setTicketNotes] = useState<Record<string, string>>({});
+  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
 
   // Admin Broadcast Notification Composer state
   const [notifTitle, setNotifTitle] = useState('');
@@ -108,13 +112,14 @@ export const AdminUserManagementCard: React.FC = () => {
   const fetchUsers = async () => {
     try {
       setIsLoading(true);
-      const [usersRes, pendingRes, overviewRes, logsRes, ticketsRes, crashRes] = await Promise.all([
+      const [usersRes, pendingRes, overviewRes, logsRes, ticketsRes, crashRes, settingsRes] = await Promise.all([
         api.adminGetUsers(),
         api.adminGetPendingUsers().catch(() => ({ pendingUsers: [] })),
         api.adminGetOverview().catch(() => null),
         api.adminGetAuditLogs().catch(() => ({ logs: [] })),
         api.getSupportTickets().catch(() => ({ tickets: [] })),
-        api.adminGetCrashReports().catch(() => ({ reports: [] }))
+        api.adminGetCrashReports().catch(() => ({ reports: [] })),
+        api.adminGetSettings().catch(() => null)
       ]);
       if (usersRes && usersRes.users) {
         setUsers(usersRes.users);
@@ -126,10 +131,26 @@ export const AdminUserManagementCard: React.FC = () => {
       if (logsRes?.logs) setAuditLogs(logsRes.logs);
       if (ticketsRes?.tickets) setTickets(ticketsRes.tickets);
       if (crashRes?.reports) setCrashReports(crashRes.reports);
+      if (settingsRes?.settings) setAppSettings(settingsRes.settings);
     } catch (err: any) {
       console.warn('Failed to load admin user list:', err);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!appSettings) return;
+    try {
+      setIsSavingSettings(true);
+      const res = await api.adminUpdateSettings(appSettings);
+      if (res?.settings) setAppSettings(res.settings);
+      showToast('Application settings saved.', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Failed to save application settings.', 'error');
+    } finally {
+      setIsSavingSettings(false);
     }
   };
 
@@ -416,7 +437,8 @@ export const AdminUserManagementCard: React.FC = () => {
           { id: 'overview', label: 'System Overview', icon: BarChart3 },
           { id: 'push', label: 'Push Composer', icon: Bell },
           { id: 'audit', label: `Audit Logs (${auditLogs.length})`, icon: FileSearch },
-          { id: 'tickets', label: `Tickets & Crashes (${tickets.length + crashReports.length})`, icon: LifeBuoy }
+          { id: 'tickets', label: `Tickets & Crashes (${tickets.length + crashReports.length})`, icon: LifeBuoy },
+          { id: 'settings', label: 'App Settings', icon: SettingsIcon }
         ].map(t => {
           const Icon = t.icon;
           const active = adminOpTab === t.id;
@@ -438,18 +460,22 @@ export const AdminUserManagementCard: React.FC = () => {
         })}
       </div>
 
-      {/* OVERVIEW & TELEMETRY TAB */}
+      {/* OVERVIEW & FINANCIAL ACTIVITY TAB */}
       {adminOpTab === 'overview' && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
           {[
             { label: 'Total Users', value: overview?.totalUsers ?? users.length },
+            { label: 'Active Users (30d)', value: overview?.activeUsers ?? 0 },
             { label: 'Pending Approvals', value: overview?.pendingUsers ?? pendingUsers.length },
             { label: 'Approved Users', value: overview?.approvedUsers ?? users.length },
             { label: 'Active Contacts', value: overview?.totalPeople ?? 0 },
             { label: 'Transactions', value: overview?.totalTransactions ?? 0 },
+            { label: 'Total Given', value: `₹${(overview?.totalGivenVolume ?? 0).toLocaleString('en-IN')}` },
+            { label: 'Total Returned', value: `₹${(overview?.totalReturnedVolume ?? 0).toLocaleString('en-IN')}` },
+            { label: 'Pending Balance', value: `₹${(overview?.totalPendingVolume ?? 0).toLocaleString('en-IN')}` },
+            { label: 'Shopping Volume', value: `₹${(overview?.totalShoppingVolume ?? 0).toLocaleString('en-IN')}` },
             { label: 'Payment Requests', value: overview?.totalPaymentRequests ?? 0 },
-            { label: 'Completed Requests', value: overview?.completedPaymentRequests ?? 0 },
-            { label: 'Open Tickets / Bugs', value: (overview?.openTickets ?? 0) + (overview?.openCrashReports ?? 0) }
+            { label: 'Open Tickets / Errors', value: (overview?.openTickets ?? 0) + (overview?.openCrashReports ?? 0) }
           ].map(card => (
             <div
               key={card.label}
@@ -462,6 +488,75 @@ export const AdminUserManagementCard: React.FC = () => {
             </div>
           ))}
         </div>
+      )}
+
+      {/* APPLICATION SETTINGS TAB */}
+      {adminOpTab === 'settings' && appSettings && (
+        <form onSubmit={handleSaveSettings} className="p-4 sm:p-5 rounded-2xl liquid-glass-secondary border border-slate-200/60 dark:border-white/10 space-y-4">
+          <div>
+            <h4 className="text-sm font-black text-slate-900 dark:text-white">Application Settings</h4>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Control registration approval mode, support contact, and public ledger sharing globally.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                Support Email
+              </label>
+              <input
+                type="email"
+                required
+                value={appSettings.supportEmail}
+                onChange={e => setAppSettings({ ...appSettings, supportEmail: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-xl text-xs font-medium glass-input"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+                New Account Mode
+              </label>
+              <select
+                value={appSettings.registrationMode}
+                onChange={e => setAppSettings({ ...appSettings, registrationMode: e.target.value as AppSettings['registrationMode'] })}
+                className="w-full px-3.5 py-2 rounded-xl text-xs font-medium glass-input"
+              >
+                <option value="approval_required">Require Admin Approval</option>
+                <option value="auto_approve">Auto-Approve Registrations</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
+              Maintenance / Notice Banner (optional)
+            </label>
+            <input
+              type="text"
+              maxLength={240}
+              value={appSettings.maintenanceBanner}
+              onChange={e => setAppSettings({ ...appSettings, maintenanceBanner: e.target.value })}
+              placeholder="Leave blank for normal operation"
+              className="w-full px-3.5 py-2 rounded-xl text-xs font-medium glass-input"
+            />
+          </div>
+          <label className="flex items-center gap-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={appSettings.allowPublicShares}
+              onChange={e => setAppSettings({ ...appSettings, allowPublicShares: e.target.checked })}
+              className="w-4 h-4 rounded accent-emerald-600"
+            />
+            <span>Allow public shared ledger &amp; payment request links</span>
+          </label>
+          <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 dark:border-white/10">
+            <span className="text-[11px] text-slate-400">
+              {appSettings.updatedBy ? `Last saved by ${appSettings.updatedBy}` : 'Server-enforced configuration'}
+            </span>
+            <LiquidButton type="submit" variant="primary" size="sm" isLoading={isSavingSettings}>
+              Save Settings
+            </LiquidButton>
+          </div>
+        </form>
       )}
 
       {/* ADMIN PUSH NOTIFICATION COMPOSER (Send Real Notifications to App Users) */}
@@ -483,7 +578,7 @@ export const AdminUserManagementCard: React.FC = () => {
                 </span>
               </h4>
               <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                Broadcast categorized alerts, deep-linked navigation notices, or v6.5.0 APK update prompts.
+                Broadcast categorized alerts, payment notices, or deep-linked announcements to users.
               </p>
             </div>
           </div>
@@ -499,7 +594,7 @@ export const AdminUserManagementCard: React.FC = () => {
               required
               value={notifTitle}
               onChange={e => setNotifTitle(e.target.value)}
-              placeholder="e.g., FinancialFree v6.5.0 Update Ready"
+              placeholder="e.g., Scheduled Maintenance Notice"
               className="w-full px-3.5 py-2 rounded-xl text-xs font-medium glass-input"
             />
           </div>
@@ -627,7 +722,7 @@ export const AdminUserManagementCard: React.FC = () => {
             required
             value={notifBody}
             onChange={e => setNotifBody(e.target.value)}
-            placeholder="Write an announcement, reminder, or v6.5.0 update notice to deliver to users..."
+            placeholder="Write an announcement, reminder, or v6.6.0 update notice to deliver to users..."
             className="w-full px-3.5 py-2 rounded-xl text-xs font-medium glass-input resize-none"
           />
         </div>
@@ -1018,7 +1113,6 @@ export const AdminUserManagementCard: React.FC = () => {
 
         {users.map(u => {
           const isCurrent = currentUser?.id === u.id;
-          const isPrimary = u.email.toLowerCase() === 'startup.cheetaiaistudio.com@gmail.com';
           const isAdmin = u.role === 'admin';
 
           return (
@@ -1080,7 +1174,7 @@ export const AdminUserManagementCard: React.FC = () => {
 
               {/* Actions */}
               <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
-                {!isCurrent && !isPrimary && (
+                {!isCurrent && (
                   <>
                     <button
                       type="button"
@@ -1099,11 +1193,6 @@ export const AdminUserManagementCard: React.FC = () => {
                       <Trash2 size={14} />
                     </button>
                   </>
-                )}
-                {isPrimary && (
-                  <span className="text-[10px] font-bold text-slate-400 px-2 py-1">
-                    System Master
-                  </span>
                 )}
               </div>
             </div>

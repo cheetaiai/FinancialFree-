@@ -31,7 +31,12 @@ function pickSafeEnv(key: string, fallback: string, rejectedValue?: string): str
 }
 
 const rawEnvProject = typeof env.VITE_FIREBASE_PROJECT_ID === 'string' ? env.VITE_FIREBASE_PROJECT_ID.trim() : '';
-const useBundledDefaults = rawEnvProject === STALE_FIREBASE_PROJECT_ID;
+const rawEnvApiKey = typeof env.VITE_FIREBASE_API_KEY === 'string' ? env.VITE_FIREBASE_API_KEY.trim() : '';
+const rawEnvAuthDomain = typeof env.VITE_FIREBASE_AUTH_DOMAIN === 'string' ? env.VITE_FIREBASE_AUTH_DOMAIN.trim() : '';
+const useBundledDefaults =
+  rawEnvProject === STALE_FIREBASE_PROJECT_ID ||
+  rawEnvApiKey === REVOKED_FIREBASE_API_KEY ||
+  rawEnvAuthDomain.includes(STALE_FIREBASE_PROJECT_ID);
 
 const bundledDatabaseId =
   typeof (bundledConfig as Record<string, any>).firestoreDatabaseId === 'string'

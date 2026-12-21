@@ -576,7 +576,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                       Quick Tools
                     </span>
                     <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                      v6.5.0
+                      v6.6.0
                     </span>
                   </div>
 

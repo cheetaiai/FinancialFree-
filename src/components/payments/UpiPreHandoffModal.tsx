@@ -243,7 +243,7 @@ export const UpiPreHandoffModal: React.FC<UpiPreHandoffModalProps> = ({
                   : 'UPI Payment Return Status'}
               </h3>
               <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                Verified Intent Chooser • FinancialFree v6.5.0
+                Verified Intent Chooser • FinancialFree v6.6.0
               </p>
             </div>
           </div>

@@ -274,7 +274,7 @@ export const PublicLedgerSharePage: React.FC<PublicLedgerSharePageProps> = ({
               <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
                 <span>FinancialFree</span>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                  v6.5.0 Verified
+                  v6.6.0 Verified
                 </span>
               </h1>
               <p className="text-xs text-slate-600 dark:text-slate-400">
@@ -504,7 +504,7 @@ export const PublicLedgerSharePage: React.FC<PublicLedgerSharePageProps> = ({
             )}
 
             <div className="mt-5 pt-4 border-t border-slate-200 dark:border-white/5 text-center text-[11px] text-slate-500 dark:text-slate-400">
-              Sanitized Public Link • Never collects UPI PIN or banking OTPs • Powered by FinancialFree v6.5.0
+              Sanitized Public Link • Never collects UPI PIN or banking OTPs • Powered by FinancialFree v6.6.0
             </div>
           </LiquidGlassCard>
         </motion.div>

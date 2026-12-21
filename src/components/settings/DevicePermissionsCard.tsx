@@ -439,7 +439,7 @@ export const DevicePermissionsCard: React.FC = () => {
         reminders: localVault.getReminders(),
         shopping,
         exportedAt: new Date().toISOString(),
-        version: '6.5.0'
+        version: '6.6.0'
       };
     }
   };

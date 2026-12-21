@@ -15,8 +15,8 @@ import {
   suggestTransactionCategoryAndPurpose
 } from './gemini';
 
-const RELEASE_VERSION = '6.5.0';
-const RELEASE_VERSION_CODE = 60500;
+const RELEASE_VERSION = '6.6.0';
+const RELEASE_VERSION_CODE = 60600;
 
 function isOriginAllowed(origin: string | undefined): boolean {
   if (!origin) return true; // native Android/curl/server-to-server
@@ -25,7 +25,7 @@ function isOriginAllowed(origin: string | undefined): boolean {
     const u = new URL(origin);
     const host = u.hostname.toLowerCase();
     if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === 'appassets.androidplatform.net') return true;
-    if (host.endsWith('.vercel.app') || host.endsWith('.run.app') || host.endsWith('.aistudio.google.com')) return true;
+    if (host === 'financialsfree.vercel.app' || host.endsWith('.vercel.app') || host.endsWith('.run.app') || host.endsWith('.aistudio.google.com')) return true;
     const customDomain = (process.env.VITE_CUSTOM_APP_DOMAIN || process.env.APP_URL || '').trim();
     if (customDomain) {
       try {
@@ -332,7 +332,7 @@ apiRouter.post('/verify-hcaptcha', async (req: Request, res: Response) => {
 apiRouter.post('/auth/login', async (req: Request, res: Response) => {
   try {
     const { email, password } = req.body;
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return res.status(400).json({ error: 'Email and password are required' });
     }
 
@@ -419,12 +419,12 @@ apiRouter.post('/auth/fast-track-approval', requireAdmin, (req: Request, res: Re
 
 apiRouter.post('/auth/register', async (req: Request, res: Response) => {
   try {
-    const { email, password, name, role, adminKey, autoApprove } = req.body;
-    if (!email || !password) {
+    const { email, password, name, username, termsAccepted, role, adminKey, autoApprove } = req.body;
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return res.status(400).json({ error: 'Email and password are required' });
     }
 
-    const authResult = db.register({ email, password, name, role, adminKey, autoApprove });
+    const authResult = db.register({ email, password, name, username, termsAccepted, role, adminKey, autoApprove });
     res.status(201).json(authResult);
   } catch (error: any) {
     res.status(400).json({ error: error.message || 'Registration failed' });
@@ -730,7 +730,7 @@ apiRouter.post('/auth/firebase-login', async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Valid Firebase ID token is required for Google/Firebase sign-in.' });
     }
 
-    const apiKey = process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || firebaseConfig.apiKey;
+    const apiKey = firebaseConfig.apiKey;
     if (!apiKey) {
       return res.status(503).json({ error: 'Firebase verification API key is not configured on the server.' });
     }
@@ -745,6 +745,11 @@ apiRouter.post('/auth/firebase-login', async (req: Request, res: Response) => {
     );
 
     if (!verifyRes.ok) {
+      const errBody: any = await verifyRes.json().catch(() => ({}));
+      const googleErrMsg = String(errBody?.error?.message || '');
+      if (googleErrMsg.includes('API_KEY_INVALID') || googleErrMsg.toLowerCase().includes('api key not valid')) {
+        return res.status(503).json({ error: 'Server Firebase authentication configuration is invalid. Please update the Firebase API key.' });
+      }
       return res.status(401).json({ error: 'Invalid or expired Firebase ID token.' });
     }
 
@@ -754,15 +759,65 @@ apiRouter.post('/auth/firebase-login', async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Firebase account could not be verified.' });
     }
 
+    let hasAdminClaim = false;
+    if (typeof fbUser.customAttributes === 'string' && fbUser.customAttributes.trim()) {
+      try {
+        const claims = JSON.parse(fbUser.customAttributes);
+        if (claims && (claims.admin === true || claims.role === 'admin')) {
+          hasAdminClaim = true;
+        }
+      } catch {
+        // Ignore malformed customAttributes JSON
+      }
+    }
+
     const authResult = db.loginWithFirebase({
       uid: fbUser.localId,
       email: fbUser.email || null,
       displayName: fbUser.displayName || displayName || null,
-      emailVerified: Boolean(fbUser.emailVerified)
+      emailVerified: Boolean(fbUser.emailVerified),
+      hasAdminClaim
     });
     res.json(authResult);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Firebase login error' });
+  }
+});
+
+apiRouter.put('/auth/notification-preferences', requireAuth, (req: Request, res: Response) => {
+  try {
+    const userId = (req as any).user.id;
+    const updated = db.updateProfile(userId, { notification_preferences: req.body || {} });
+    res.json({ success: true, user: updated });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Failed to update notification preferences' });
+  }
+});
+
+apiRouter.post('/notifications/fcm-token', requireAuth, (req: Request, res: Response) => {
+  try {
+    const userId = (req as any).user.id;
+    const { token, platform, deviceLabel } = req.body || {};
+    const record = db.registerFcmToken(
+      userId,
+      typeof token === 'string' ? token : '',
+      platform === 'web' ? 'web' : 'android',
+      typeof deviceLabel === 'string' ? deviceLabel : undefined
+    );
+    res.status(201).json({ success: true, id: record.id });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Failed to save FCM token' });
+  }
+});
+
+apiRouter.delete('/notifications/fcm-token', requireAuth, (req: Request, res: Response) => {
+  try {
+    const userId = (req as any).user.id;
+    const token = typeof req.body?.token === 'string' ? req.body.token : '';
+    const removed = db.removeFcmToken(userId, token);
+    res.json({ success: removed });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Failed to remove FCM token' });
   }
 });
 
@@ -1051,7 +1106,7 @@ apiRouter.post('/reports/send-weekly-email', requireAuth, async (req: Request, r
 <body>
   <div class="card">
     <div class="header">
-      <span class="badge">Weekly Audit • v6.5.0</span>
+      <span class="badge">Weekly Audit • v6.6.0</span>
       <h1 class="title">Weekly Spending & Income Report</h1>
       <p class="subtitle">Period: ${summary.startDate} to ${summary.endDate} (Week ${summary.weekNumber}) • Account: ${user?.name || user?.email || 'Authenticated User'}</p>
     </div>
@@ -1105,11 +1160,11 @@ apiRouter.post('/reports/send-weekly-email', requireAuth, async (req: Request, r
       ` : ''}
 
       <div style="margin-top: 24px; text-align:center;">
-        <a href="https://financialfree.vercel.app" style="display:inline-block; background:#0f172a; color:#ffffff; padding:12px 24px; border-radius:12px; font-size:13px; font-weight:700; text-decoration:none;">Open FinancialFree Dashboard →</a>
+        <a href="https://financialsfree.vercel.app" style="display:inline-block; background:#0f172a; color:#ffffff; padding:12px 24px; border-radius:12px; font-size:13px; font-weight:700; text-decoration:none;">Open FinancialFree Dashboard →</a>
       </div>
     </div>
     <div class="footer">
-      Generated automatically by FinancialFree v6.5.0 • Encrypted Financial Records
+      Generated automatically by FinancialFree v6.6.0 • Encrypted Financial Records
     </div>
   </div>
 </body>
@@ -1713,11 +1768,11 @@ function getAppUpdatePayload() {
       },
       {
         title: 'Dual Play In-App Updates + Signed APK Fallback',
-        desc: 'One-time-per-release acknowledgment badge (`financialfree-6.5.0`) with SHA-256 verified binary download.'
+        desc: 'One-time-per-release acknowledgment badge (`financialfree-6.6.0`) with SHA-256 verified binary download.'
       }
     ],
     releaseNotes: [
-      'Official v6.5.0 Release (Build 60500): Repaired share links, Android App Links, tracked payment requests, and native UPI chooser.',
+      'Official v6.6.0 Release (Build 60600): Repaired share links, Android App Links, tracked payment requests, and native UPI chooser.',
       'Security Hardening: Removed hardcoded fallback passwords, locked down Firestore rules, and enforced RBAC/admin audit logging.',
       'Liquid-Glass UI Refinement: Light-green active indicators, adaptive status/navigation bars, edge-to-edge layout, and low-RAM effect throttling.'
     ]
@@ -1774,7 +1829,7 @@ apiRouter.get('/app-update/offline-bundle', (req: Request, res: Response) => {
           id: 'verified-app-links',
           title: 'Verified Android App Links & Expiring Shares',
           description: 'Opens FinancialFree directly into shared ledgers, payment requests, invitations, and notifications.',
-          badge: 'v6.5.0 Links'
+          badge: 'v6.6.0 Links'
         },
         {
           id: 'payment-requests-upi',
@@ -1786,7 +1841,7 @@ apiRouter.get('/app-update/offline-bundle', (req: Request, res: Response) => {
           id: 'liquid-glass-green',
           title: 'Liquid-Glass UI with Emerald Active Indicators',
           description: 'Edge-to-edge layout, Android ripple feedback, adaptive system bars, and low-RAM glass throttling.',
-          badge: 'v6.5.0 UI'
+          badge: 'v6.6.0 UI'
         },
         {
           id: 'admin-ops-center',
@@ -1827,6 +1882,24 @@ apiRouter.get('/admin/audit-logs', requireAdmin, (req: Request, res: Response) =
     res.json({ logs: db.getAuditLogs() });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to load audit logs' });
+  }
+});
+
+apiRouter.get('/admin/settings', requireAdmin, (req: Request, res: Response) => {
+  try {
+    res.json({ settings: db.getAppSettings() });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to load application settings' });
+  }
+});
+
+apiRouter.put('/admin/settings', requireAdmin, (req: Request, res: Response) => {
+  try {
+    const actor = (req as any).user;
+    const settings = db.updateAppSettings(req.body || {}, actor);
+    res.json({ success: true, settings });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || 'Failed to update application settings' });
   }
 });
 

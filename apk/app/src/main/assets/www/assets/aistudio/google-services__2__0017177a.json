@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "844725196136",
+    "firebase_url": "https://financialfreestudio-default-rtdb.firebaseio.com",
+    "project_id": "financialfreestudio",
+    "storage_bucket": "financialfreestudio.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:844725196136:android:189f66dd597a6b5eb2f2dd",
+        "android_client_info": {
+          "package_name": "Com.financialfree.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAi9apVsSvLS-YnwFNrwQmuszKUhy_QUEo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

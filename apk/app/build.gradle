@@ -1,5 +1,6 @@
 plugins {
     id 'com.android.application'
+    id 'com.google.gms.google-services'
 }
 
 android {
@@ -11,12 +12,16 @@ android {
         applicationId "com.financialfree.app"
         minSdk 24
         targetSdk 35
-        versionCode 60500
-        versionName "6.5.0"
+        versionCode 60600
+        versionName "6.6.0"
 
-        setProperty("archivesBaseName", "FinancialFree-v${versionName}")
+        setProperty("archivesBaseName", "FinancialFree-${versionName}")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     signingConfigs {
@@ -49,6 +54,10 @@ android {
             def ksAlias = System.getenv("RELEASE_KEY_ALIAS")
             def ksKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")
             def hasReleaseSigning = ksPath && ksPassword && ksAlias && ksKeyPassword && file(ksPath).exists()
+            def requireReleaseSigning = "true".equalsIgnoreCase(System.getenv("REQUIRE_RELEASE_SIGNING"))
+            if (requireReleaseSigning && !hasReleaseSigning) {
+                throw new GradleException("REQUIRE_RELEASE_SIGNING=true is set, but RELEASE_KEYSTORE_PATH / RELEASE_STORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD are missing or keystore file does not exist.")
+            }
             signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
             minifyEnabled false
             shrinkResources false
@@ -93,7 +102,11 @@ android {
 
     applicationVariants.configureEach { variant ->
         variant.outputs.configureEach {
-            outputFileName = "FinancialFree-v${defaultConfig.versionName}-${variant.buildType.name}.apk"
+            if (variant.buildType.name == "release") {
+                outputFileName = "FinancialFree-${defaultConfig.versionName}.apk"
+            } else {
+                outputFileName = "FinancialFree-${defaultConfig.versionName}-${variant.buildType.name}.apk"
+            }
         }
     }
 }
@@ -106,6 +119,17 @@ dependencies {
     implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
     implementation 'com.google.android.material:material:1.12.0'
-    implementation 'com.google.android.play:app-update:2.1.0'
     implementation 'com.google.android.play:review:2.0.2'
+
+    // Firebase BoM 35.3.0 & Core Products
+    implementation platform('com.google.firebase:firebase-bom:35.3.0')
+    implementation 'com.google.firebase:firebase-analytics'
+    implementation 'com.google.firebase:firebase-auth'
+    implementation 'com.google.firebase:firebase-firestore'
+    implementation 'com.google.firebase:firebase-messaging'
+    implementation 'com.google.firebase:firebase-storage'
+    implementation 'com.google.firebase:firebase-appcheck-playintegrity'
+
+    // Native Google Sign-In
+    implementation 'com.google.android.gms:play-services-auth:21.3.0'
 }

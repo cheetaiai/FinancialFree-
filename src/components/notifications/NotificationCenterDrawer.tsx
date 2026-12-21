@@ -25,7 +25,6 @@ import {
 } from '../../lib/firebaseDatabase';
 import { sendAppNotification } from '../../lib/notifications';
 import { playFaaahSound, playDuckToySound, playNotificationSound } from '../../lib/soundEffects';
-import { useAppUpdate } from '../../context/AppUpdateContext';
 
 const SEEN_ADMIN_NOTIFS_KEY = 'financialfree_seen_admin_notifs';
 
@@ -180,35 +179,19 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
   onNavigateScreen,
   overdueReminderCount = 0
 }) => {
-  const { isApkUpdatePending, latestVersion, totalSizeFormatted, downloadLatestApk, markApkDownloaded, triggerPlayInAppUpdate } = useAppUpdate();
-  const [isDownloadingApk, setIsDownloadingApk] = useState(false);
   const [activeFilter, setActiveFilter] = useState<CategoryFilter>('all');
-
-  const cleanVer = String(latestVersion || '6.5.0').replace(/^v\.?/i, '');
 
   const filteredNotifications = useMemo(
     () => notifications.filter(n => matchesCategoryFilter(n.category, activeFilter)),
     [notifications, activeFilter]
   );
 
-  const handleDownloadApkFromNotif = async (url?: string, adminNotifId?: string) => {
-    setIsDownloadingApk(true);
-    try {
-      await downloadLatestApk(url);
-      if (adminNotifId) {
-        onMarkAsRead(adminNotifId);
-      }
-    } finally {
-      setIsDownloadingApk(false);
-    }
-  };
-
   return (
     <LiquidModal
       isOpen={isOpen}
       onClose={onClose}
       title="Notification Center"
-      subtitle="Categorized alerts, deep-linked actions, and one-time release updates"
+      subtitle="Categorized alerts, reminders, and deep-linked notices"
       maxWidth="md"
     >
       <div className="space-y-4">
@@ -267,9 +250,9 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
         </div>
 
         {/* Notifications List */}
-        {isLoading && filteredNotifications.length === 0 && !isApkUpdatePending ? (
+        {isLoading && filteredNotifications.length === 0 ? (
           <ListRowSkeleton count={3} />
-        ) : !isApkUpdatePending && filteredNotifications.length === 0 ? (
+        ) : filteredNotifications.length === 0 ? (
           <div className="p-8 rounded-2xl bg-slate-100/70 dark:bg-slate-900/50 border border-dashed border-slate-300 dark:border-white/10 text-center space-y-2">
             <Sparkles size={26} className="mx-auto text-emerald-500" />
             <div className="text-sm font-bold text-slate-900 dark:text-white">
@@ -281,56 +264,6 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
           </div>
         ) : (
           <div className="space-y-2.5 max-h-[58vh] overflow-y-auto pr-1">
-            {/* One-Time Release Notification — Disappears permanently for v6.5.0 once updated or downloaded */}
-            {isApkUpdatePending && (activeFilter === 'all' || activeFilter === 'updates') && (
-              <div className="p-3.5 rounded-2xl border bg-gradient-to-br from-emerald-500/15 via-blue-500/10 to-teal-500/10 border-emerald-500/40 shadow-sm space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-                      <Smartphone size={16} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <h4 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
-                          FinancialFree v{cleanVer} Release Ready
-                        </h4>
-                        <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-mono font-bold">
-                          v{cleanVer} • {totalSizeFormatted}
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-slate-600 dark:text-slate-300">
-                        Play In-App Updates + Signed APK Fallback
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-                  Upgrade once to FinancialFree v{cleanVer} for verified App Links, tracked Payment Requests, and native UPI chooser. Clears automatically after update.
-                </p>
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    disabled={isDownloadingApk}
-                    onClick={() => handleDownloadApkFromNotif('/api/download-apk')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold shadow-md cursor-pointer transition-all active:scale-95 disabled:opacity-60"
-                  >
-                    <Smartphone size={13} />
-                    <span>{isDownloadingApk ? 'Downloading APK...' : `Download Signed APK (v${cleanVer})`}</span>
-                    <Download size={12} />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => triggerPlayInAppUpdate()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-800 border border-slate-300/70 dark:border-white/15 text-slate-800 dark:text-white text-xs font-bold cursor-pointer hover:bg-white"
-                  >
-                    <span>Play Store Check</span>
-                  </button>
-                </div>
-              </div>
-            )}
 
             {filteredNotifications.map(item => (
               <div
@@ -417,21 +350,6 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
                     >
                       <span>Open Screen</span>
                       <ExternalLink size={11} />
-                    </button>
-                  )}
-
-                  {item.includeApkUpdate && isApkUpdatePending && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        markApkDownloaded(cleanVer);
-                        void handleDownloadApkFromNotif(item.apkDownloadUrl || '/api/download-apk', item.id);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 text-white text-[11px] font-bold shadow-sm hover:opacity-95 cursor-pointer"
-                    >
-                      <Smartphone size={13} />
-                      <span>Download Android APK (v{cleanVer})</span>
-                      <Download size={12} />
                     </button>
                   )}
                 </div>

@@ -63,7 +63,7 @@ export const WeeklySummaryEmailCard: React.FC = () => {
 
     try {
       setIsSending(true);
-      const recipient = user.email || 'startup.cheetaiaistudio.com@gmail.com';
+      const recipient = user.email;
       const res = await api.sendWeeklyEmailReport({
         recipientEmail: recipient,
         offset: weekOffset
@@ -113,7 +113,7 @@ export const WeeklySummaryEmailCard: React.FC = () => {
     }
   };
 
-  const recipientEmail = user?.email || 'startup.cheetaiaistudio.com@gmail.com';
+  const recipientEmail = user?.email || '';
 
   return (
     <LiquidGlassCard variant="primary" className="p-5 sm:p-6 space-y-5 border-blue-500/30 shadow-xl relative overflow-hidden">
@@ -131,7 +131,7 @@ export const WeeklySummaryEmailCard: React.FC = () => {
               Weekly Statement & Email Dispatch
             </span>
             <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20">
-              v6.5.0
+              v6.6.0
             </span>
           </div>
           <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white mt-1">

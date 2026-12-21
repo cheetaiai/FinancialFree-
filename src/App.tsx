@@ -10,9 +10,6 @@ import { BudgetProvider } from './context/BudgetContext';
 import { SyncProvider, useSync } from './context/SyncContext';
 import { BiometricAuthProvider, useBiometricAuth } from './context/BiometricAuthContext';
 import { PerformanceProvider } from './context/PerformanceContext';
-import { AppUpdateProvider } from './context/AppUpdateContext';
-import { AppUpdateBanner } from './components/update/AppUpdateBanner';
-import { AppUpdateModal } from './components/update/AppUpdateModal';
 import { BudgetAlertBanner } from './components/budget/BudgetAlertBanner';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -61,9 +58,9 @@ function parseIncomingRoute(rawUrl: string): {
     let normalized = rawUrl.trim();
     if (!normalized) return { kind: null };
     if (normalized.startsWith('financialfree://')) {
-      normalized = 'https://financialfree.vercel.app/' + normalized.replace(/^financialfree:\/\//, '').replace(/^\/+/, '');
+      normalized = 'https://financialsfree.vercel.app/' + normalized.replace(/^financialfree:\/\//, '').replace(/^\/+/, '');
     } else if (normalized.startsWith('/')) {
-      normalized = 'https://financialfree.vercel.app' + normalized;
+      normalized = 'https://financialsfree.vercel.app' + normalized;
     }
 
     const parsed = new URL(normalized);
@@ -485,9 +482,6 @@ const MainApp: React.FC = () => {
 
         {/* Main Content Area */}
         <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-3 sm:pt-4 pb-32 md:pb-24">
-          {/* Over-The-Air Software Update Notification Banner with Live File Analysis */}
-          <AppUpdateBanner className="mb-3" />
-
           {/* Budget In-App Alert Banner */}
           <BudgetAlertBanner className="mb-4" />
 
@@ -672,7 +666,7 @@ const MainApp: React.FC = () => {
             setIsLoggingOut(true);
           }}
           title="Sign Out of FinancialFree?"
-          message="FinancialFree v6.5.0 — Are you sure you want to sign out? Your records and settings are synced in your secure Cloud vault."
+          message="FinancialFree v6.6.0 — Are you sure you want to sign out? Your records and settings are synced in your secure Cloud vault."
           confirmText="Yes, Sign Out"
           isDestructive={true}
         />
@@ -689,10 +683,7 @@ const MainApp: React.FC = () => {
         {/* Real-Time Connectivity Offline/Online Notification */}
         <OfflineIndicator onOpen404={() => setShow404Page(true)} />
 
-        {/* Over-the-Air Software Update & Binary Verification Modal */}
-        <AppUpdateModal />
-
-        {/* Notification Center Drawer (Admin Alerts + APK Update Alerts) */}
+        {/* Notification Center Drawer */}
         <NotificationCenterDrawer
           isOpen={isNotifDrawerOpen}
           onClose={() => setIsNotifDrawerOpen(false)}
@@ -714,7 +705,7 @@ const MainApp: React.FC = () => {
         <ShareSheetModal
           isOpen={isInviteShareOpen}
           onClose={() => setIsInviteShareOpen(false)}
-          title="Invite to FinancialFree v6.5.0"
+          title="Invite to FinancialFree v6.6.0"
           text="Track lending, repayments, shared ledgers, and instant UPI payment requests with FinancialFree:"
           url={`${getShareOrigin()}/invite`}
           badgeLabel="App Invitation Link"
@@ -763,16 +754,14 @@ export function App() {
             <SyncProvider>
               <CurrencyProvider>
                 <BudgetProvider>
-                  <AppUpdateProvider>
-                    <BiometricAuthProvider>
-                      <AnimatePresence>
-                        {showSplash && (
-                          <AppSplashScreen onComplete={handleSplashComplete} />
-                        )}
-                      </AnimatePresence>
-                      <MainApp />
-                    </BiometricAuthProvider>
-                  </AppUpdateProvider>
+                  <BiometricAuthProvider>
+                    <AnimatePresence>
+                      {showSplash && (
+                        <AppSplashScreen onComplete={handleSplashComplete} />
+                      )}
+                    </AnimatePresence>
+                    <MainApp />
+                  </BiometricAuthProvider>
                 </BudgetProvider>
               </CurrencyProvider>
             </SyncProvider>

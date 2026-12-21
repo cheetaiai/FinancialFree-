@@ -1,6 +1,6 @@
 {
   "name": "FinancialFree",
-  "description": "FinancialFree v6.5.0 — Personal money lending, verified payment requests, UPI handoff, and multi-period analytics with adaptive Liquid Glass UI and Firebase security.",
+  "description": "FinancialFree v6.6.0 — Personal money lending, verified payment requests, UPI handoff, and multi-period analytics with adaptive Liquid Glass UI and Firebase security.",
   "requestFramePermissions": [
     "camera",
     "microphone"

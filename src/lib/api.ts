@@ -28,6 +28,8 @@ import {
   AdminAuditLog,
   CrashReport,
   SupportTicket,
+  NotificationPreferences,
+  AppSettings,
   AdminOverviewMetrics,
   OfflineUpdateBundle
 } from '../types';
@@ -114,21 +116,6 @@ export const localVault = {
         setLocalCache(CACHE_PEOPLE_KEY, list);
       }
     }
-
-const AUTH_USER_CACHE_KEY = 'financialfree_auth_user_cache';
-
-function getActiveUserId(): string {
-  try {
-    const raw = localStorage.getItem(AUTH_USER_CACHE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed.id === 'string' && parsed.id.trim()) {
-        return parsed.id;
-      }
-    }
-  } catch {}
-  return '';
-}
 
     // Only filter out legacy mock seed ID '1'
     list = list.filter(p => p && p.id && p.id !== '1');
@@ -340,15 +327,34 @@ export function notifySync(event: SyncEvent) {
 }
 
 export function getStoredToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  try {
+    return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
 }
 
-export function setStoredToken(token: string) {
-  localStorage.setItem(TOKEN_KEY, token);
+export function setStoredToken(token: string, remember: boolean = true) {
+  try {
+    if (remember) {
+      localStorage.setItem(TOKEN_KEY, token);
+      sessionStorage.removeItem(TOKEN_KEY);
+    } else {
+      sessionStorage.setItem(TOKEN_KEY, token);
+      localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export function removeStoredToken() {
-  localStorage.removeItem(TOKEN_KEY);
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 export function getActiveUserId(): string {
@@ -366,13 +372,17 @@ export function getActiveUserId(): string {
   return 'local_active_user';
 }
 
+function normalizeApiBaseUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, '').replace(/\/api$/i, '');
+}
+
 export function getShareOrigin(): string {
   if (typeof window === 'undefined') {
-    return 'https://financialfree.vercel.app';
+    return 'https://financialsfree.vercel.app';
   }
   const customDomain = (import.meta as any)?.env?.VITE_CUSTOM_APP_DOMAIN;
   if (typeof customDomain === 'string' && customDomain.startsWith('http')) {
-    return customDomain.replace(/\/+$/, '');
+    return normalizeApiBaseUrl(customDomain);
   }
   if (
     window.location.hostname === 'appassets.androidplatform.net' ||
@@ -380,9 +390,9 @@ export function getShareOrigin(): string {
   ) {
     const apiBase = (import.meta as any)?.env?.VITE_API_BASE_URL;
     if (typeof apiBase === 'string' && apiBase.startsWith('http')) {
-      return apiBase.replace(/\/+$/, '');
+      return normalizeApiBaseUrl(apiBase);
     }
-    return 'https://financialfree.vercel.app';
+    return 'https://financialsfree.vercel.app';
   }
   return window.location.origin;
 }
@@ -395,7 +405,8 @@ export function resolveApiEndpoint(endpoint: string): string {
     window.location.hostname === 'appassets.androidplatform.net' ||
     window.location.protocol === 'file:'
   )) {
-    const base = ((import.meta as any)?.env?.VITE_API_BASE_URL || 'https://financialfree.vercel.app').replace(/\/+$/, '');
+    const rawBase = (import.meta as any)?.env?.VITE_API_BASE_URL || 'https://financialsfree.vercel.app';
+    const base = normalizeApiBaseUrl(rawBase);
     return `${base}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
   }
   return endpoint;
@@ -448,7 +459,15 @@ async function request<T>(endpoint: string, options: RequestInit = {}, attempt =
     if (response.status === 401 && token && !endpoint.startsWith('/api/auth/login') && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('financialfree_auth_expired', { detail: { endpoint, expired: Boolean(data.expired) } }));
     }
-    const err = new Error(data.error || `HTTP error ${response.status}`) as Error & { status?: number; expired?: boolean };
+    let fallbackError = `HTTP error ${response.status}`;
+    if (!data.error) {
+      if (response.status === 402) {
+        fallbackError = 'The remote backend server is temporarily paused (HTTP 402). Please check hosting billing or use the active app URL.';
+      } else if (response.status === 502 || response.status === 503 || response.status === 504) {
+        fallbackError = 'Authentication server is temporarily unavailable. Please try again in a moment.';
+      }
+    }
+    const err = new Error(data.error || fallbackError) as Error & { status?: number; expired?: boolean };
     err.status = response.status;
     err.expired = Boolean(data.expired);
     throw err;
@@ -465,10 +484,28 @@ export const api = {
       body: JSON.stringify({ email, password })
     }),
 
-  register: (data: { email: string; password: string; name?: string; role?: 'admin' | 'user'; adminKey?: string; autoApprove?: boolean }) =>
+  register: (data: { email: string; password: string; name?: string; username?: string; termsAccepted?: boolean; role?: 'admin' | 'user'; adminKey?: string; autoApprove?: boolean }) =>
     request<{ token: string; user: User; requires_approval?: boolean; status?: string; message?: string }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify(data)
+    }),
+
+  updateNotificationPreferences: (prefs: Partial<NotificationPreferences>) =>
+    request<{ success: boolean; user: User }>('/api/auth/notification-preferences', {
+      method: 'PUT',
+      body: JSON.stringify(prefs)
+    }),
+
+  saveFcmToken: (token: string, platform: 'android' | 'web' = 'android', deviceLabel?: string) =>
+    request<{ success: boolean; id: string }>('/api/notifications/fcm-token', {
+      method: 'POST',
+      body: JSON.stringify({ token, platform, deviceLabel })
+    }),
+
+  deleteFcmToken: (token: string) =>
+    request<{ success: boolean }>('/api/notifications/fcm-token', {
+      method: 'DELETE',
+      body: JSON.stringify({ token })
     }),
 
   checkApprovalStatus: (email: string) =>
@@ -550,6 +587,15 @@ export const api = {
 
   adminGetAuditLogs: () =>
     request<{ logs: AdminAuditLog[] }>('/api/admin/audit-logs'),
+
+  adminGetSettings: () =>
+    request<{ settings: AppSettings }>('/api/admin/settings'),
+
+  adminUpdateSettings: (updates: Partial<AppSettings>) =>
+    request<{ success: boolean; settings: AppSettings }>('/api/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify(updates)
+    }),
 
   submitCrashReport: (payload: {
     app_version?: string;

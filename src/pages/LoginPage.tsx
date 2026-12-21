@@ -23,7 +23,7 @@ import { LiquidButton } from '../components/ui/LiquidButton';
 import { AppLogo } from '../components/common/AppLogo';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
-import { useAppUpdate } from '../context/AppUpdateContext';
+import { AppLegalPoliciesModal } from '../components/legal/AppLegalPoliciesModal';
 
 interface LoginPageProps {
   onOpenWalkthrough?: () => void;
@@ -44,10 +44,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     unauthorizedDomainInfo,
     clearUnauthorizedDomainError,
     authStatusMessage,
+    authError,
+    clearAuthError,
     isRedirecting
   } = useAuth();
   const { showToast } = useToast();
-  const { hasUpdateAvailable, isUpdateInstalled, latestVersion } = useAppUpdate();
 
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [pendingDeepLinkPath] = useState<string | null>(() => {
@@ -62,13 +63,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
 
   // Register form state
   const [regName, setRegName] = useState('');
+  const [regUsername, setRegUsername] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [regTermsAccepted, setRegTermsAccepted] = useState(false);
   const [showRegPassword, setShowRegPassword] = useState(false);
+  const [isLegalModalOpen, setIsLegalModalOpen] = useState(false);
 
   // Loading states
   const [isLoading, setIsLoading] = useState(false);
@@ -135,7 +140,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     }
 
     setIsLoading(true);
-    const success = await login(email.trim(), password);
+    const success = await login(email.trim(), password, rememberMe);
     if (!success) {
       try {
         const check = await api.checkApprovalStatus(email.trim());
@@ -177,11 +182,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       return;
     }
 
+    if (regUsername.trim() && !/^[a-zA-Z0-9._-]{3,30}$/.test(regUsername.trim())) {
+      showToast('Username must be 3–30 characters using letters, numbers, dots, underscores, or hyphens.', 'error');
+      return;
+    }
+
+    if (!regTermsAccepted) {
+      showToast('Please accept the Terms & Conditions and Privacy Policy to create an account.', 'error');
+      return;
+    }
+
     setIsLoading(true);
     const regResult = await register({
       email: regEmail.trim(),
       password: regPassword,
       name: regName.trim(),
+      username: regUsername.trim() || undefined,
+      termsAccepted: true,
       role: 'user'
     });
 
@@ -371,7 +388,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               <div className="relative p-1 rounded-2xl liquid-glass-secondary border border-white/60 dark:border-white/10 flex items-center mb-5">
             <button
               type="button"
-              onClick={() => setAuthMode('login')}
+              onClick={() => {
+                clearAuthError();
+                setAuthMode('login');
+              }}
               className={`relative flex-1 py-2 text-xs font-bold transition-colors cursor-pointer rounded-xl flex items-center justify-center gap-1.5 ${
                 authMode === 'login'
                   ? 'text-slate-900 dark:text-white'
@@ -391,7 +411,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
             <button
               type="button"
-              onClick={() => setAuthMode('register')}
+              onClick={() => {
+                clearAuthError();
+                setAuthMode('register');
+              }}
               className={`relative flex-1 py-2 text-xs font-bold transition-colors cursor-pointer rounded-xl flex items-center justify-center gap-1.5 ${
                 authMode === 'register'
                   ? 'text-slate-900 dark:text-white'
@@ -447,6 +470,24 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </div>
               )}
 
+              {authError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2.5"
+                >
+                  <ShieldAlert size={16} className="text-rose-500 shrink-0 mt-0.5" />
+                  <div className="flex-1 leading-relaxed font-medium">{authError}</div>
+                  <button
+                    type="button"
+                    onClick={clearAuthError}
+                    className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                    aria-label="Dismiss error"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
+
               <div className="p-3 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2.5">
                 <ShieldCheck size={16} className="text-blue-500 shrink-0 mt-0.5" />
                 <div className="leading-relaxed">
@@ -464,7 +505,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     type="email"
                     required
                     value={email}
-                    onChange={e => setEmail(e.target.value)}
+                    onChange={e => {
+                      if (authError) clearAuthError();
+                      setEmail(e.target.value);
+                    }}
                     placeholder="you@example.com"
                     autoComplete="email"
                     className="w-full pl-10 pr-4 py-2.5 rounded-2xl liquid-glass-secondary border border-slate-200/70 dark:border-white/10 text-slate-900 dark:text-white text-sm font-medium glass-input"
@@ -495,7 +539,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     type={showPassword ? 'text' : 'password'}
                     required
                     value={password}
-                    onChange={e => setPassword(e.target.value)}
+                    onChange={e => {
+                      if (authError) clearAuthError();
+                      setPassword(e.target.value);
+                    }}
                     placeholder="••••••••••••"
                     autoComplete="current-password"
                     className="w-full pl-10 pr-12 py-2.5 rounded-2xl liquid-glass-secondary border border-slate-200/70 dark:border-white/10 text-slate-900 dark:text-white text-sm font-medium glass-input"
@@ -509,6 +556,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </button>
                 </div>
               </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none px-1">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={e => setRememberMe(e.target.checked)}
+                  className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+                />
+                <span>Keep me signed in on this device</span>
+              </label>
 
               <LiquidButton
                 type="submit"
@@ -557,6 +614,24 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           {/* AUTH FORM: REGISTER */}
           {authMode === 'register' && (
             <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+              {authError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2.5"
+                >
+                  <ShieldAlert size={16} className="text-rose-500 shrink-0 mt-0.5" />
+                  <div className="flex-1 leading-relaxed font-medium">{authError}</div>
+                  <button
+                    type="button"
+                    onClick={clearAuthError}
+                    className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                    aria-label="Dismiss error"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1 ml-1">
                   Full Name
@@ -577,6 +652,26 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1 ml-1">
+                  Username
+                </label>
+                <div className="relative">
+                  <UserIcon size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={regUsername}
+                    onChange={e => {
+                      if (authError) clearAuthError();
+                      setRegUsername(e.target.value);
+                    }}
+                    placeholder="e.g. rahul_ledger"
+                    autoComplete="username"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-2xl liquid-glass-secondary border border-slate-200/70 dark:border-white/10 text-slate-900 dark:text-white text-sm font-medium glass-input"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1 ml-1">
                   Email Address
                 </label>
                 <div className="relative">
@@ -585,7 +680,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     type="email"
                     required
                     value={regEmail}
-                    onChange={e => setRegEmail(e.target.value)}
+                    onChange={e => {
+                      if (authError) clearAuthError();
+                      setRegEmail(e.target.value);
+                    }}
                     placeholder="you@example.com"
                     autoComplete="email"
                     className="w-full pl-10 pr-4 py-2.5 rounded-2xl liquid-glass-secondary border border-slate-200/70 dark:border-white/10 text-slate-900 dark:text-white text-sm font-medium glass-input"
@@ -637,12 +735,28 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </div>
               </div>
 
-              <div className="p-3 rounded-2xl liquid-glass-secondary border border-emerald-500/25 text-[11px] text-slate-600 dark:text-slate-300 flex items-start gap-2">
-                <ShieldCheck size={14} className="text-emerald-500 shrink-0 mt-0.5" />
+              <label className="flex items-start gap-2.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none px-1">
+                <input
+                  type="checkbox"
+                  checked={regTermsAccepted}
+                  onChange={e => setRegTermsAccepted(e.target.checked)}
+                  className="w-4 h-4 rounded accent-emerald-600 mt-0.5 shrink-0 cursor-pointer"
+                />
                 <span>
-                  Accounts are protected by PBKDF2 password hashing and Firebase Authentication.
+                  I accept the{' '}
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.preventDefault();
+                      setIsLegalModalOpen(true);
+                    }}
+                    className="text-blue-600 dark:text-blue-400 font-semibold hover:underline cursor-pointer"
+                  >
+                    Terms &amp; Conditions and Privacy Policy
+                  </button>
+                  .
                 </span>
-              </div>
+              </label>
 
               <LiquidButton
                 type="submit"
@@ -679,7 +793,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         </LiquidGlassCard>
       </motion.div>
 
-      {/* Forgot Password & Verification Modal (No hCaptcha) */}
+      <AppLegalPoliciesModal
+        isOpen={isLegalModalOpen}
+        onClose={() => setIsLegalModalOpen(false)}
+      />
+
+      {/* Forgot Password & Verification Modal */}
       <AnimatePresence>
         {isForgotModalOpen && (
           <motion.div
@@ -928,30 +1047,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* Small Subtle Liquid-Glass Update Notification Pill at bottom of screen */}
-      {hasUpdateAvailable && !isUpdateInstalled && (
-        <motion.div
-          initial={{ opacity: 0, y: 12, scale: 0.95 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 w-auto px-2"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              showToast(
-                `✨ Update ${latestVersion} is available! Please log in to your account to install and activate it securely.`,
-                'info'
-              );
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold bg-slate-900/90 hover:bg-slate-900 text-blue-300 hover:text-white border border-blue-500/30 transition-all cursor-pointer shadow-xl backdrop-blur-xl group"
-          >
-            <Sparkles size={13} className="text-emerald-400" />
-            <span>FinancialFree <strong className="font-extrabold text-white">v{latestVersion.replace(/^v\.?/i, '')}</strong> available</span>
-            <span className="text-[11px] text-emerald-400 group-hover:text-emerald-200 font-bold ml-1">• Login to Install →</span>
-          </button>
-        </motion.div>
-      )}
     </div>
   );
 };

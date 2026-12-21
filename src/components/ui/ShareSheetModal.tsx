@@ -79,7 +79,7 @@ export const ShareSheetModal: React.FC<ShareSheetModalProps> = ({
 
   const handleTelegram = () => {
     playTickSound();
-    const tgUrl = `https://t.me/share/url?url=${encodeURIComponent(url || 'https://financialfree.vercel.app')}&text=${encodeURIComponent(text)}`;
+    const tgUrl = `https://t.me/share/url?url=${encodeURIComponent(url || 'https://financialsfree.vercel.app')}&text=${encodeURIComponent(text)}`;
     window.location.href = tgUrl;
     showToast('Opening Telegram...', 'info');
   };

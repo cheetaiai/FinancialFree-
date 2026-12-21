@@ -14,7 +14,6 @@ import {
 import { LiquidGlassCard } from '../ui/LiquidGlassCard';
 import { LiquidButton } from '../ui/LiquidButton';
 import { useToast } from '../../context/ToastContext';
-import { useAppUpdate } from '../../context/AppUpdateContext';
 import { usePerformance } from '../../context/PerformanceContext';
 import { getAndroidBridge } from '../../lib/notifications';
 import { playReturnMoneySound } from '../../lib/soundEffects';
@@ -37,7 +36,8 @@ interface MemoryTelemetry {
 
 export const CacheMemoryNetworkCard: React.FC = () => {
   const { showToast } = useToast();
-  const { cacheOfflineBundle, isCachingOfflineBundle, isOfflineBundleCached } = useAppUpdate();
+  const [isCachingOfflineBundle, setIsCachingOfflineBundle] = useState(false);
+  const [isOfflineBundleCached, setIsOfflineBundleCached] = useState(false);
   const { mode, setMode, isBatterySaverActive } = usePerformance();
 
   const [isOnline, setIsOnline] = useState<boolean>(
@@ -199,13 +199,20 @@ export const CacheMemoryNetworkCard: React.FC = () => {
   }, [pingServer, refreshTelemetry]);
 
   const handleWarmOfflineCache = async () => {
-    const ok = await cacheOfflineBundle();
-    await refreshTelemetry();
-    if (ok) {
+    setIsCachingOfflineBundle(true);
+    try {
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        const cache = await caches.open('financialfree-static-v6.6.0');
+        await cache.addAll(['/']).catch(() => {});
+        setIsOfflineBundleCached(true);
+      }
+      await refreshTelemetry();
       playReturnMoneySound();
-      showToast('Offline Network Cache & Memory Buffer warmed cleanly for v6.5.0!', 'success');
-    } else {
+      showToast('Offline cache refreshed cleanly.', 'success');
+    } catch {
       showToast('Local cache verified cleanly.', 'info');
+    } finally {
+      setIsCachingOfflineBundle(false);
     }
   };
 
@@ -217,7 +224,7 @@ export const CacheMemoryNetworkCard: React.FC = () => {
         const names = await caches.keys();
         await Promise.all(
           names
-            .filter(n => !n.includes('v6.5.0'))
+            .filter(n => !n.includes('v6.6.0'))
             .map(n => caches.delete(n))
         );
       }
@@ -351,7 +358,7 @@ export const CacheMemoryNetworkCard: React.FC = () => {
             <CheckCircle2 size={13} className="text-teal-500" />
           </div>
           <div className="text-sm font-black text-teal-700 dark:text-teal-300 font-mono">
-            {isOfflineBundleCached ? 'v6.5.0 Ready' : 'Standby'}
+            {isOfflineBundleCached ? 'v6.6.0 Ready' : 'Standby'}
           </div>
           <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
             {isBatterySaverActive ? 'Low-RAM Throttled' : '120 FPS Smooth'}

@@ -12,6 +12,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.ConnectivityManager;
@@ -24,6 +25,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.util.Log;
 import android.util.LruCache;
 import android.view.Window;
 import android.webkit.CookieManager;
@@ -41,10 +43,11 @@ import android.webkit.WebViewClient;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
@@ -54,15 +57,12 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.webkit.WebViewAssetLoader;
-import com.google.android.play.core.appupdate.AppUpdateInfo;
-import com.google.android.play.core.appupdate.AppUpdateManager;
-import com.google.android.play.core.appupdate.AppUpdateManagerFactory;
-import com.google.android.play.core.appupdate.AppUpdateOptions;
-import com.google.android.play.core.install.model.AppUpdateType;
-import com.google.android.play.core.install.model.UpdateAvailability;
 import com.google.android.play.core.review.ReviewInfo;
 import com.google.android.play.core.review.ReviewManager;
 import com.google.android.play.core.review.ReviewManagerFactory;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.messaging.FirebaseMessaging;
 import java.io.File;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
@@ -74,8 +74,10 @@ import org.json.JSONObject;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final String APP_VERSION = "6.5.0";
-    private static final int VERSION_CODE = 60500;
+    private static final String TAG = "FFMainActivity";
+    private static final String PERM_PREFS = "financialfree_perm_prefs";
+    private static final String APP_VERSION = "6.6.0";
+    private static final int VERSION_CODE = 60600;
     private static final String OFFLINE_ENTRY_URL = "https://appassets.androidplatform.net/assets/www/index.html";
 
     private WebView webView;
@@ -93,17 +95,7 @@ public class MainActivity extends AppCompatActivity {
     private boolean webPageReady = false;
     private String pendingDeepLinkUrl = null;
 
-    private AppUpdateManager appUpdateManager;
-    private volatile boolean playUpdateAvailable = false;
-
     private final LruCache<String, String> memoryCache = new LruCache<>(256);
-
-    private final ActivityResultLauncher<IntentSenderRequest> playUpdateLauncher =
-        registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
-            if (result.getResultCode() != Activity.RESULT_OK) {
-                dispatchJsEvent("financialfree_play_update_cancelled", "{\"status\":\"cancelled\"}");
-            }
-        });
 
     private final ActivityResultLauncher<Intent> upiPaymentLauncher =
         registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -139,12 +131,9 @@ public class MainActivity extends AppCompatActivity {
         registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
             if (pendingWebPermissionRequest != null) {
                 boolean cameraGranted = isGranted(Manifest.permission.CAMERA);
-                boolean micGranted = isGranted(Manifest.permission.RECORD_AUDIO);
                 List<String> grantedResources = new ArrayList<>();
                 for (String resource : pendingWebPermissionRequest.getResources()) {
                     if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource) && cameraGranted) {
-                        grantedResources.add(resource);
-                    } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource) && micGranted) {
                         grantedResources.add(resource);
                     }
                 }
@@ -154,6 +143,14 @@ public class MainActivity extends AppCompatActivity {
                     pendingWebPermissionRequest.deny();
                 }
                 pendingWebPermissionRequest = null;
+            }
+            if (result != null && result.containsKey(Manifest.permission.CAMERA) && Boolean.FALSE.equals(result.get(Manifest.permission.CAMERA))) {
+                handlePermissionDenied(Manifest.permission.CAMERA, "Camera access lets you scan QR codes and capture receipt photos. You can still upload images using the Photo Picker.");
+            }
+            if (result != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && result.containsKey(Manifest.permission.POST_NOTIFICATIONS)
+                && Boolean.FALSE.equals(result.get(Manifest.permission.POST_NOTIFICATIONS))) {
+                handlePermissionDenied(Manifest.permission.POST_NOTIFICATIONS, "Notifications alert you about payment reminders, bills, and account security events.");
             }
             notifyWebPermissionsChanged();
         });
@@ -185,6 +182,26 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
+
+        extractIncomingDeepLink(getIntent());
+        isOnlineNow = checkNetworkAvailable();
+
+        FirebaseUser currentUser = null;
+        try {
+            currentUser = FirebaseAuth.getInstance().getCurrentUser();
+        } catch (Exception e) {
+            Log.e(TAG, "Unable to read FirebaseAuth current user on startup", e);
+        }
+        if (currentUser == null && isOnlineNow && (pendingDeepLinkUrl == null || !pendingDeepLinkUrl.contains("/share/") && !pendingDeepLinkUrl.contains("/pay/"))) {
+            Intent loginIntent = new Intent(this, LoginActivity.class);
+            if (pendingDeepLinkUrl != null) {
+                loginIntent.putExtra("destination_url", pendingDeepLinkUrl);
+            }
+            startActivity(loginIntent);
+            finish();
+            return;
+        }
+
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_main);
 
@@ -195,14 +212,10 @@ public class MainActivity extends AppCompatActivity {
             .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
             .build();
 
-        appUpdateManager = AppUpdateManagerFactory.create(this);
-
-        isOnlineNow = checkNetworkAvailable();
         createNotificationChannels();
+        fetchFcmTokenIfSignedIn();
         configureWebView();
         registerNetworkMonitor();
-        extractIncomingDeepLink(getIntent());
-        checkPlayAppUpdateSilent();
 
         swipeRefresh.setOnChildScrollUpCallback((parent, child) -> webView != null && webView.getScrollY() > 0);
         swipeRefresh.setOnRefreshListener(() -> {
@@ -252,7 +265,6 @@ public class MainActivity extends AppCompatActivity {
         isOnlineNow = checkNetworkAvailable();
         applyNetworkCachePolicy();
         notifyWebPermissionsChanged();
-        checkPlayAppUpdateSilent();
     }
 
     @Override
@@ -260,9 +272,35 @@ public class MainActivity extends AppCompatActivity {
         if (connectivityManager != null && networkCallback != null) {
             try {
                 connectivityManager.unregisterNetworkCallback(networkCallback);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to unregister network callback", e);
             }
         }
+        if (filePathCallback != null) {
+            filePathCallback.onReceiveValue(null);
+            filePathCallback = null;
+        }
+        if (pendingWebPermissionRequest != null) {
+            pendingWebPermissionRequest.deny();
+            pendingWebPermissionRequest = null;
+        }
+        if (webView != null) {
+            try {
+                webView.stopLoading();
+                webView.removeJavascriptInterface("FinancialFreeAndroid");
+                webView.setWebChromeClient(null);
+                webView.setWebViewClient(new WebViewClient());
+                if (webView.getParent() instanceof android.view.ViewGroup) {
+                    ((android.view.ViewGroup) webView.getParent()).removeView(webView);
+                }
+                webView.removeAllViews();
+                webView.destroy();
+                webView = null;
+            } catch (Exception e) {
+                Log.w(TAG, "Error during WebView teardown", e);
+            }
+        }
+        memoryCache.evictAll();
         super.onDestroy();
     }
 
@@ -284,7 +322,8 @@ public class MainActivity extends AppCompatActivity {
             detail.put("url", pendingDeepLinkUrl);
             pendingDeepLinkUrl = null;
             dispatchJsEvent("financialfree_deep_link", detail.toString());
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to flush pending deep link", e);
         }
     }
 
@@ -309,6 +348,7 @@ public class MainActivity extends AppCompatActivity {
                     || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
             );
         } catch (Exception e) {
+            Log.w(TAG, "Network capability check failed", e);
             return false;
         }
     }
@@ -348,7 +388,8 @@ public class MainActivity extends AppCompatActivity {
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build();
             connectivityManager.registerNetworkCallback(req, networkCallback);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to register network monitor callback", e);
         }
     }
 
@@ -366,39 +407,17 @@ public class MainActivity extends AppCompatActivity {
         dispatchJsEvent("financialfree_android_permissions_updated", "{}");
     }
 
-    private void checkPlayAppUpdateSilent() {
-        if (appUpdateManager == null) return;
+    private void fetchFcmTokenIfSignedIn() {
         try {
-            appUpdateManager.getAppUpdateInfo().addOnSuccessListener(info -> {
-                playUpdateAvailable = info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE;
-            });
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void launchPlayUpdateFlow() {
-        if (appUpdateManager == null) {
-            dispatchJsEvent("financialfree_play_update_unavailable", "{}");
-            return;
-        }
-        try {
-            appUpdateManager.getAppUpdateInfo().addOnSuccessListener((AppUpdateInfo info) -> {
-                if (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE
-                    && info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)) {
-                    playUpdateAvailable = true;
-                    appUpdateManager.startUpdateFlowForResult(
-                        info,
-                        playUpdateLauncher,
-                        AppUpdateOptions.newBuilder(AppUpdateType.FLEXIBLE).build()
-                    );
-                } else {
-                    dispatchJsEvent("financialfree_play_update_unavailable", "{\"available\":false}");
+            FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
+                if (task.isSuccessful() && task.getResult() != null) {
+                    String token = task.getResult();
+                    FinancialFreeMessagingService.saveTokenLocally(MainActivity.this, token);
+                    FinancialFreeMessagingService.persistTokenToFirestore(token);
                 }
-            }).addOnFailureListener(err -> {
-                dispatchJsEvent("financialfree_play_update_unavailable", "{\"available\":false}");
             });
         } catch (Exception e) {
-            dispatchJsEvent("financialfree_play_update_unavailable", "{\"available\":false}");
+            Log.w(TAG, "Failed to request FCM token on launch", e);
         }
     }
 
@@ -466,7 +485,8 @@ public class MainActivity extends AppCompatActivity {
                         JSONObject detail = new JSONObject();
                         detail.put("url", uri.toString());
                         dispatchJsEvent("financialfree_deep_link", detail.toString());
-                    } catch (Exception ignored) {
+                    } catch (Exception e) {
+                        Log.w(TAG, "Failed to dispatch custom deep link", e);
                     }
                     return true;
                 }
@@ -479,7 +499,9 @@ public class MainActivity extends AppCompatActivity {
                     } else {
                         try {
                             startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                        } catch (Exception ignored) {
+                        } catch (Exception e) {
+                            Log.w(TAG, "No app available to handle scheme: " + scheme, e);
+                            Toast.makeText(MainActivity.this, "No compatible app installed for this action.", Toast.LENGTH_SHORT).show();
                         }
                     }
                     return true;
@@ -487,7 +509,7 @@ public class MainActivity extends AppCompatActivity {
 
                 String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
                 if ("appassets.androidplatform.net".equals(host)
-                    || host.endsWith("financialfree.vercel.app")
+                    || host.endsWith("financialsfree.vercel.app")
                     || host.endsWith(".run.app")
                     || host.contains("accounts.google.com")
                     || host.endsWith(".firebaseapp.com")) {
@@ -497,7 +519,8 @@ public class MainActivity extends AppCompatActivity {
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, uri));
                     return true;
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    Log.w(TAG, "Unable to open external link: " + host, e);
                     return false;
                 }
             }
@@ -545,9 +568,6 @@ public class MainActivity extends AppCompatActivity {
                         if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res) && !isGranted(Manifest.permission.CAMERA)) {
                             needed.add(Manifest.permission.CAMERA);
                         }
-                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res) && !isGranted(Manifest.permission.RECORD_AUDIO)) {
-                            needed.add(Manifest.permission.RECORD_AUDIO);
-                        }
                     }
                     if (needed.isEmpty()) {
                         request.grant(request.getResources());
@@ -565,34 +585,64 @@ public class MainActivity extends AppCompatActivity {
                 }
                 filePathCallback = callback;
 
-                Intent takePictureIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-                if (takePictureIntent.resolveActivity(getPackageManager()) != null) {
-                    try {
-                        File photoFile = createImageFile();
-                        cameraImageUri = FileProvider.getUriForFile(
-                            MainActivity.this,
-                            getPackageName() + ".fileprovider",
-                            photoFile
-                        );
-                        takePictureIntent.putExtra(MediaStore.EXTRA_OUTPUT, cameraImageUri);
-                    } catch (IOException ex) {
-                        cameraImageUri = null;
+                Intent takePictureIntent = null;
+                if (isGranted(Manifest.permission.CAMERA)) {
+                    Intent camIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    if (camIntent.resolveActivity(getPackageManager()) != null) {
+                        try {
+                            File photoFile = createImageFile();
+                            cameraImageUri = FileProvider.getUriForFile(
+                                MainActivity.this,
+                                getPackageName() + ".fileprovider",
+                                photoFile
+                            );
+                            camIntent.putExtra(MediaStore.EXTRA_OUTPUT, cameraImageUri);
+                            takePictureIntent = camIntent;
+                        } catch (IOException ex) {
+                            Log.w(TAG, "Unable to prepare camera capture file", ex);
+                            cameraImageUri = null;
+                        }
                     }
                 }
 
-                Intent contentSelectionIntent = new Intent(Intent.ACTION_GET_CONTENT);
-                contentSelectionIntent.addCategory(Intent.CATEGORY_OPENABLE);
-                contentSelectionIntent.setType("*/*");
+                boolean wantsImagesOnly = false;
+                if (params != null && params.getAcceptTypes() != null) {
+                    for (String type : params.getAcceptTypes()) {
+                        if (type != null && type.toLowerCase(Locale.US).startsWith("image/")) {
+                            wantsImagesOnly = true;
+                            break;
+                        }
+                    }
+                }
 
-                Intent[] intentArray = cameraImageUri != null
+                Intent pickerIntent;
+                if (wantsImagesOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    // Use privacy-preserving Android Photo Picker without broad READ_MEDIA_IMAGES permission
+                    pickerIntent = new Intent(MediaStore.ACTION_PICK_IMAGES);
+                    pickerIntent.setType("image/*");
+                } else {
+                    pickerIntent = new Intent(Intent.ACTION_GET_CONTENT);
+                    pickerIntent.addCategory(Intent.CATEGORY_OPENABLE);
+                    pickerIntent.setType(wantsImagesOnly ? "image/*" : "*/*");
+                }
+
+                Intent[] intentArray = takePictureIntent != null
                     ? new Intent[]{takePictureIntent}
                     : new Intent[0];
 
                 Intent chooserIntent = new Intent(Intent.ACTION_CHOOSER);
-                chooserIntent.putExtra(Intent.EXTRA_INTENT, contentSelectionIntent);
+                chooserIntent.putExtra(Intent.EXTRA_INTENT, pickerIntent);
                 chooserIntent.putExtra(Intent.EXTRA_TITLE, "Select Receipt or Capture Photo");
                 chooserIntent.putExtra(Intent.EXTRA_INITIAL_INTENTS, intentArray);
-                fileChooserLauncher.launch(chooserIntent);
+                try {
+                    fileChooserLauncher.launch(chooserIntent);
+                } catch (Exception e) {
+                    Log.e(TAG, "Failed to launch file/photo chooser", e);
+                    filePathCallback.onReceiveValue(null);
+                    filePathCallback = null;
+                    Toast.makeText(MainActivity.this, "Unable to open picker on this device.", Toast.LENGTH_SHORT).show();
+                    return false;
+                }
                 return true;
             }
         });
@@ -697,64 +747,75 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean isStorageGrantedInternal() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            return isGranted(Manifest.permission.READ_MEDIA_IMAGES)
-                || isGranted(Manifest.permission.READ_MEDIA_VIDEO)
-                || isGranted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED);
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            return isGranted(Manifest.permission.READ_MEDIA_IMAGES)
-                || isGranted(Manifest.permission.READ_MEDIA_VIDEO);
-        } else {
-            return isGranted(Manifest.permission.READ_EXTERNAL_STORAGE);
-        }
+        return true; // Receipt photo picker uses ACTION_GET_CONTENT without broad storage permissions
     }
 
     private void requestEssentialRuntimePermissions() {
-        List<String> permissions = new ArrayList<>();
-        permissions.add(Manifest.permission.CAMERA);
-        permissions.add(Manifest.permission.RECORD_AUDIO);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            permissions.add(Manifest.permission.POST_NOTIFICATIONS);
-            permissions.add(Manifest.permission.READ_MEDIA_IMAGES);
-            permissions.add(Manifest.permission.READ_MEDIA_VIDEO);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                permissions.add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED);
-            }
-        } else {
-            permissions.add(Manifest.permission.READ_EXTERNAL_STORAGE);
-        }
-
-        List<String> toRequest = new ArrayList<>();
-        for (String perm : permissions) {
-            if (!isGranted(perm)) {
-                toRequest.add(perm);
-            }
-        }
-        if (!toRequest.isEmpty()) {
-            runtimePermissionsLauncher.launch(toRequest.toArray(new String[0]));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isGranted(Manifest.permission.POST_NOTIFICATIONS)) {
+            requestPermissionWithRationale(
+                Manifest.permission.POST_NOTIFICATIONS,
+                "Enable Notifications",
+                "Allow notifications to receive payment reminders, bill alerts, and important account security updates."
+            );
         }
     }
 
+    private void requestCameraPermissionInternal() {
+        if (!isGranted(Manifest.permission.CAMERA)) {
+            requestPermissionWithRationale(
+                Manifest.permission.CAMERA,
+                "Enable Camera Access",
+                "Camera access is used only when scanning QR codes or capturing receipt photos. You can still pick images from your gallery without it."
+            );
+        }
+    }
+
+    private void requestPermissionWithRationale(String permission, String title, String message) {
+        SharedPreferences prefs = getSharedPreferences(PERM_PREFS, Context.MODE_PRIVATE);
+        boolean askedBefore = prefs.getBoolean("asked_" + permission, false);
+        if (ActivityCompat.shouldShowRequestPermissionRationale(this, permission)) {
+            new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("Continue", (dialog, which) -> {
+                    prefs.edit().putBoolean("asked_" + permission, true).apply();
+                    runtimePermissionsLauncher.launch(new String[]{permission});
+                })
+                .setNegativeButton("Not Now", null)
+                .show();
+        } else if (askedBefore) {
+            showOpenSettingsDialog(title, message + "\n\nThis permission was previously denied. Enable it in App Settings if needed.");
+        } else {
+            prefs.edit().putBoolean("asked_" + permission, true).apply();
+            runtimePermissionsLauncher.launch(new String[]{permission});
+        }
+    }
+
+    private void handlePermissionDenied(String permission, String explanation) {
+        if (!ActivityCompat.shouldShowRequestPermissionRationale(this, permission)) {
+            showOpenSettingsDialog("Permission Disabled", explanation + "\n\nOpen App Settings to enable it anytime.");
+        } else {
+            Toast.makeText(this, explanation, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void showOpenSettingsDialog(String title, String message) {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("Open Settings", (dialog, which) -> {
+                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.fromParts("package", getPackageName(), null));
+                startActivity(intent);
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
     private void createNotificationChannels() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager manager = getSystemService(NotificationManager.class);
-            if (manager == null) return;
-
-            NotificationChannel alertsChannel = new NotificationChannel(
-                getString(R.string.notification_channel_id),
-                getString(R.string.notification_channel_name),
-                NotificationManager.IMPORTANCE_HIGH
-            );
-            alertsChannel.setDescription("Payment alerts, ledger reminders, and security notifications");
-            manager.createNotificationChannel(alertsChannel);
-
-            NotificationChannel updatesChannel = new NotificationChannel(
-                getString(R.string.notification_channel_updates_id),
-                getString(R.string.notification_channel_updates_name),
-                NotificationManager.IMPORTANCE_DEFAULT
-            );
-            updatesChannel.setDescription("FinancialFree software updates and release announcements");
-            manager.createNotificationChannel(updatesChannel);
+        if (getApplication() instanceof FinancialFreeApp) {
+            ((FinancialFreeApp) getApplication()).createNotificationChannels();
         }
     }
 
@@ -803,7 +864,9 @@ public class MainActivity extends AppCompatActivity {
                     sendIntent.putExtra(Intent.EXTRA_TEXT, payload.toString());
                     Intent chooser = Intent.createChooser(sendIntent, title != null ? title : "Share via FinancialFree");
                     activity.startActivity(chooser);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    Log.w(TAG, "Unable to open Android share sheet", e);
+                    Toast.makeText(activity, "Could not share right now.", Toast.LENGTH_SHORT).show();
                 }
             });
             return true;
@@ -816,17 +879,41 @@ public class MainActivity extends AppCompatActivity {
                 json.put("versionName", APP_VERSION);
                 json.put("versionCode", VERSION_CODE);
                 json.put("packageName", activity.getPackageName());
-                json.put("playUpdateAvailable", activity.playUpdateAvailable);
                 json.put("sdkInt", Build.VERSION.SDK_INT);
                 return json.toString();
             } catch (Exception e) {
-                return "{\"versionName\":\"6.5.0\",\"versionCode\":60500,\"playUpdateAvailable\":false}";
+                return "{\"versionName\":\"6.6.0\",\"versionCode\":60600}";
             }
         }
 
         @JavascriptInterface
-        public void checkForPlayUpdate() {
-            activity.runOnUiThread(activity::launchPlayUpdateFlow);
+        public String getFcmToken() {
+            return FinancialFreeMessagingService.getCachedToken(activity);
+        }
+
+        @JavascriptInterface
+        public void signOutNative() {
+            activity.runOnUiThread(() -> {
+                try {
+                    FirebaseAuth.getInstance().signOut();
+                } catch (Exception e) {
+                    Log.w(TAG, "Firebase signOut encountered an error", e);
+                }
+                Intent intent = new Intent(activity, LoginActivity.class);
+                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                activity.startActivity(intent);
+                activity.finish();
+            });
+        }
+
+        @JavascriptInterface
+        public void requestNotificationPermission() {
+            activity.runOnUiThread(activity::requestEssentialRuntimePermissions);
+        }
+
+        @JavascriptInterface
+        public void requestCameraPermission() {
+            activity.runOnUiThread(activity::requestCameraPermissionInternal);
         }
 
         @JavascriptInterface
@@ -840,7 +927,8 @@ public class MainActivity extends AppCompatActivity {
                             manager.launchReviewFlow(activity, reviewInfo);
                         }
                     });
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    Log.w(TAG, "Play in-app review flow unavailable", e);
                 }
             });
         }
@@ -855,7 +943,8 @@ public class MainActivity extends AppCompatActivity {
                         controller.setAppearanceLightStatusBars(!isDark);
                         controller.setAppearanceLightNavigationBars(!isDark);
                     }
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    Log.w(TAG, "Unable to update system bar appearance", e);
                 }
             });
         }
@@ -883,9 +972,12 @@ public class MainActivity extends AppCompatActivity {
                 return false;
             }
             activity.createNotificationChannels();
-            String channelId = "updates".equalsIgnoreCase(category)
-                ? activity.getString(R.string.notification_channel_updates_id)
-                : activity.getString(R.string.notification_channel_id);
+            String channelId = activity.getString(R.string.notification_channel_id);
+            if ("payment".equalsIgnoreCase(category) || "reminder".equalsIgnoreCase(category) || "payment_request".equalsIgnoreCase(category)) {
+                channelId = activity.getString(R.string.notification_channel_payments_id);
+            } else if ("security".equalsIgnoreCase(category)) {
+                channelId = activity.getString(R.string.notification_channel_security_id);
+            }
 
             Intent intent = new Intent(activity, MainActivity.class);
             intent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -929,7 +1021,7 @@ public class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public boolean isMicrophonePermissionGranted() {
-            return activity.isGranted(Manifest.permission.RECORD_AUDIO);
+            return false;
         }
 
         @JavascriptInterface

@@ -2,9 +2,8 @@ import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useSync } from '../../context/SyncContext';
 import { useBiometricAuth } from '../../context/BiometricAuthContext';
-import { LogOut, Key, ShieldCheck, Settings, Bell, RefreshCw, CheckCircle2, Lock, ArrowUpCircle, ShoppingBag, Smartphone } from 'lucide-react';
+import { LogOut, Key, ShieldCheck, Settings, Bell, RefreshCw, CheckCircle2, Lock, ShoppingBag, Smartphone } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { useAppUpdate } from '../../context/AppUpdateContext';
 import { LiquidModal } from '../ui/LiquidModal';
 import { LiquidButton } from '../ui/LiquidButton';
 import { TabType } from './BottomNavigation';
@@ -37,7 +36,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { syncState } = useSync();
   const { lockApp, settings } = useBiometricAuth();
   const { totalBadgeCount, overdueCount } = useRemindersBadge();
-  const { hasUpdateAvailable, isUpdateInstalled, latestVersion, currentVersion, totalSizeFormatted, openUpdateModal, isApkUpdatePending } = useAppUpdate();
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [currentPass, setCurrentPass] = useState('');
   const [newPass, setNewPass] = useState('');
@@ -45,8 +43,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [passError, setPassError] = useState('');
   const [isChangingPass, setIsChangingPass] = useState(false);
 
-  const combinedBellCount = unreadAdminNotifCount + totalBadgeCount + (isApkUpdatePending ? 1 : 0);
-  const activeVersionLabel = isUpdateInstalled ? latestVersion : currentVersion;
+  const combinedBellCount = unreadAdminNotifCount + totalBadgeCount;
+  const activeVersionLabel = '6.6.0';
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,7 +154,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             {combinedBellCount > 0 && (
               <span
                 className={`absolute -top-0.5 -right-0.5 px-1 min-w-[16px] h-[16px] rounded-full text-[9px] font-black text-white flex items-center justify-center border border-white dark:border-slate-900 shadow-sm ${
-                  unreadAdminNotifCount > 0 || overdueCount > 0 || isApkUpdatePending ? 'bg-rose-600 animate-pulse' : 'bg-amber-500'
+                  unreadAdminNotifCount > 0 || overdueCount > 0 ? 'bg-rose-600' : 'bg-amber-500'
                 }`}
               >
                 {combinedBellCount > 99 ? '99+' : combinedBellCount}
@@ -208,28 +206,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <Settings size={17} className={currentTab === 'settings' ? 'stroke-[2.5]' : 'stroke-[1.9]'} />
             </button>
-          )}
-
-          {/* App Update Button — ONLY shown when update is available and NOT yet installed */}
-          {hasUpdateAvailable && !isUpdateInstalled && (
-            <motion.button
-              initial={{ opacity: 0, scale: 0.85 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.85 }}
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={openUpdateModal}
-              className="relative flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold cursor-pointer shadow-md shadow-blue-500/20 shrink-0 transition-all active:scale-95"
-              title={`New Update ${latestVersion} Ready (${totalSizeFormatted})`}
-              aria-label="Download and install software update"
-            >
-              <ArrowUpCircle size={14} className="animate-bounce shrink-0" />
-              <span className="hidden sm:inline">Update</span>
-              <span className="text-[10px] font-extrabold bg-white/20 px-1.5 py-0.5 rounded-md">
-                {latestVersion}
-              </span>
-              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 border border-white dark:border-slate-900 animate-ping" />
-            </motion.button>
           )}
 
           <LiquidThemeToggle />

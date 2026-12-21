@@ -4,9 +4,17 @@ export type PaymentMethod = 'Cash' | 'Bank Transfer' | 'UPI' | 'Card' | 'Other';
 
 export type PaymentStatus = 'Pending' | 'Partially Paid' | 'Paid' | 'No Balance';
 
+export interface NotificationPreferences {
+  payments: boolean;
+  reminders: boolean;
+  security: boolean;
+  announcements: boolean;
+}
+
 export interface User {
   id: string;
   email: string;
+  username?: string;
   account_number?: string;
   name?: string;
   phone?: string;
@@ -17,6 +25,9 @@ export interface User {
   upi_id?: string;
   mfa_enabled?: boolean;
   firebase_uid?: string;
+  terms_accepted_at?: string;
+  notification_preferences?: NotificationPreferences;
+  last_active_at?: string;
   created_at: string;
   updated_at: string;
 }
@@ -560,12 +571,26 @@ export interface SupportTicket {
   updated_at: string;
 }
 
+export interface AppSettings {
+  supportEmail: string;
+  registrationMode: 'approval_required' | 'auto_approve';
+  maintenanceBanner: string;
+  allowPublicShares: boolean;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
 export interface AdminOverviewMetrics {
   totalUsers: number;
+  activeUsers: number;
   pendingUsers: number;
   approvedUsers: number;
   totalPeople: number;
   totalTransactions: number;
+  totalGivenVolume: number;
+  totalReturnedVolume: number;
+  totalPendingVolume: number;
+  totalShoppingVolume: number;
   totalPaymentRequests: number;
   pendingPaymentRequests: number;
   completedPaymentRequests: number;

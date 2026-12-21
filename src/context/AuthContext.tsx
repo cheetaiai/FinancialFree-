@@ -55,14 +55,16 @@ interface AuthContextType {
   isLoading: boolean;
   isRedirecting: boolean;
   authStatusMessage: string | null;
+  authError: string | null;
+  clearAuthError: () => void;
   adminSetupStatus: AdminSetupStatus | null;
   unauthorizedDomainInfo: UnauthorizedDomainInfo | null;
   clearUnauthorizedDomainError: () => void;
   refreshAdminSetupStatus: () => Promise<void>;
-  login: (email: string, pass: string) => Promise<boolean>;
+  login: (email: string, pass: string, rememberMe?: boolean) => Promise<boolean>;
   claimInitialAdmin: (email: string, password: string) => Promise<boolean>;
-  register: (data: { email: string; password: string; name?: string; role?: 'admin' | 'user'; adminKey?: string }) => Promise<RegisterResponse>;
-  updateProfile: (data: { name?: string; phone?: string; avatar_url?: string; upi_id?: string; mfa_enabled?: boolean }) => Promise<boolean>;
+  register: (data: { email: string; password: string; name?: string; username?: string; termsAccepted?: boolean; role?: 'admin' | 'user'; adminKey?: string }) => Promise<RegisterResponse>;
+  updateProfile: (data: { name?: string; username?: string; phone?: string; avatar_url?: string; upi_id?: string; mfa_enabled?: boolean }) => Promise<boolean>;
   deleteOwnAccount: () => Promise<boolean>;
   sendPasswordReset: (email: string) => Promise<PasswordResetAnalysisResult>;
   sendEmailVerification: () => Promise<{ success: boolean; message: string; code?: string; verificationLink?: string; firebaseSent?: boolean }>;
@@ -101,9 +103,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState<boolean>(() => !getCachedUser() && !!getStoredToken());
   const [isRedirecting, setIsRedirecting] = useState<boolean>(false);
   const [authStatusMessage, setAuthStatusMessage] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [adminSetupStatus, setAdminSetupStatus] = useState<AdminSetupStatus | null>(null);
   const [unauthorizedDomainInfo, setUnauthorizedDomainInfo] = useState<UnauthorizedDomainInfo | null>(null);
   const { showToast } = useToast();
+
+  const clearAuthError = () => {
+    setAuthError(null);
+  };
 
   const clearUnauthorizedDomainError = () => {
     setUnauthorizedDomainInfo(null);
@@ -157,9 +164,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const initAuth = async () => {
       // Complete any pending Google OAuth redirect result (Android/mobile browsers)
+      // Bound with a short timeout so slow/blocked iframes never stall app startup
       if (auth) {
         try {
-          const redirectResult = await getRedirectResult(auth);
+          const redirectResult = await Promise.race([
+            getRedirectResult(auth),
+            new Promise<null>(resolve => setTimeout(() => resolve(null), 3000))
+          ]);
           if (redirectResult?.user && isMounted) {
             const fbUser = redirectResult.user;
             const idToken = await fbUser.getIdToken();
@@ -172,6 +183,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             });
             setStoredToken(res.token);
             setCachedUser(res.user);
+            try {
+              sessionStorage.setItem('financialfree_session_unlocked', 'true');
+            } catch {}
             setFirebaseUser(fbUser);
             setUser(res.user);
             setIsLoading(false);
@@ -230,11 +244,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  const login = async (email: string, pass: string): Promise<boolean> => {
+  const login = async (email: string, pass: string, rememberMe: boolean = true): Promise<boolean> => {
     try {
+      setAuthError(null);
       setAuthStatusMessage('Validating account credentials...');
       const res = await api.login(email, pass);
-      setStoredToken(res.token);
+      setStoredToken(res.token, rememberMe);
       setCachedUser(res.user);
       try {
         sessionStorage.setItem('financialfree_session_unlocked', 'true');
@@ -247,11 +262,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err: any) {
       const msg = err.message || '';
       if (msg.includes('ACCOUNT_PENDING_APPROVAL')) {
-        showToast('Account Verification Pending: Your registration is awaiting activation before sign in.', 'info');
+        const friendly = 'Account Verification Pending: Your registration is awaiting administrator activation before you can sign in.';
+        setAuthError(friendly);
+        showToast(friendly, 'info');
       } else if (msg.includes('ACCOUNT_REJECTED')) {
-        showToast('Account Rejected: Your registration request could not be activated.', 'error');
+        const friendly = 'Account Rejected: Your registration request could not be activated.';
+        setAuthError(friendly);
+        showToast(friendly, 'error');
       } else {
-        showToast(msg || 'Invalid email or password', 'error');
+        const friendly = msg || 'Invalid email or password.';
+        setAuthError(friendly);
+        showToast(friendly, 'error');
       }
       return false;
     } finally {
@@ -264,6 +285,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const claimInitialAdmin = async (email: string, password: string): Promise<boolean> => {
     try {
+      setAuthError(null);
       setAuthStatusMessage('Configuring credentials...');
       const res = await api.claimInitialAdmin(email, password);
       setStoredToken(res.token);
@@ -277,7 +299,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       showToast(`Credentials configured for ${res.user.email}!`, 'success');
       return true;
     } catch (err: any) {
-      showToast(err.message || 'Failed to configure password', 'error');
+      const friendly = err.message || 'Failed to configure password';
+      setAuthError(friendly);
+      showToast(friendly, 'error');
       await refreshAdminSetupStatus();
       return false;
     } finally {
@@ -288,8 +312,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const register = async (data: { email: string; password: string; name?: string; role?: 'admin' | 'user'; adminKey?: string }): Promise<RegisterResponse> => {
+  const register = async (data: { email: string; password: string; name?: string; username?: string; termsAccepted?: boolean; role?: 'admin' | 'user'; adminKey?: string }): Promise<RegisterResponse> => {
     try {
+      setAuthError(null);
       setAuthStatusMessage('Creating your account...');
       const res = await api.register(data);
 
@@ -305,6 +330,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setStoredToken(res.token);
       setCachedUser(res.user);
+      try {
+        sessionStorage.setItem('financialfree_session_unlocked', 'true');
+      } catch {}
       setAuthStatusMessage('Setting up dashboard...');
       setIsRedirecting(true);
       setUser(res.user);
@@ -316,11 +344,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user: res.user
       };
     } catch (err: any) {
-      showToast(err.message || 'Registration failed', 'error');
+      const friendly = err.message || 'Registration failed';
+      setAuthError(friendly);
+      showToast(friendly, 'error');
       return {
         success: false,
         requiresApproval: false,
-        message: err.message || 'Registration failed'
+        message: friendly
       };
     } finally {
       setTimeout(() => {
@@ -330,7 +360,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const updateProfile = async (data: { name?: string; phone?: string; avatar_url?: string; upi_id?: string; mfa_enabled?: boolean }): Promise<boolean> => {
+  const updateProfile = async (data: { name?: string; username?: string; phone?: string; avatar_url?: string; upi_id?: string; mfa_enabled?: boolean }): Promise<boolean> => {
     try {
       const res = await api.updateProfile(data);
       if (res.user) {
@@ -534,10 +564,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loginWithGoogle = async (): Promise<boolean> => {
     try {
+      setAuthError(null);
       setUnauthorizedDomainInfo(null);
 
       if (!auth || !googleProvider) {
-        showToast('Firebase Google Sign-In is not configured on this environment.', 'error');
+        const friendly = 'Google Sign-In is not configured on this environment. Please use email and password.';
+        setAuthError(friendly);
+        showToast(friendly, 'error');
         return false;
       }
 
@@ -577,7 +610,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const errorMessage = err?.message || '';
       console.warn('Firebase Google Auth error:', errorCode || errorMessage);
 
-      if (errorCode === 'auth/api-key-not-valid' || errorMessage.includes('api-key-not-valid')) {
+      if (
+        errorCode === 'auth/api-key-not-valid' ||
+        errorCode === 'auth/invalid-api-key' ||
+        errorMessage.includes('api-key-not-valid')
+      ) {
         try {
           const recovered = recoverFirebaseWithBundledConfig();
           if (recovered.auth && recovered.googleProvider) {
@@ -594,6 +631,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             });
             setStoredToken(res.token);
             setCachedUser(res.user);
+            try {
+              sessionStorage.setItem('financialfree_session_unlocked', 'true');
+            } catch {}
             setUser(res.user);
             setFirebaseUser(fbUser);
             showToast(`Welcome ${fbUser.displayName || fbUser.email || 'User'}! Signed in via Google.`, 'success');
@@ -602,7 +642,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } catch (retryErr: any) {
           console.warn('Bundled Firebase recovery failed:', retryErr?.code || retryErr?.message);
         }
-        showToast('Google Sign-In API key is invalid or restricted for this domain. Please use Email & Password Sign In.', 'error');
+        const friendly = 'Google Sign-In API key is invalid or restricted for this domain. Please use Email & Password Sign In.';
+        setAuthError(friendly);
+        showToast(friendly, 'error');
         return false;
       }
 
@@ -613,7 +655,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             await signInWithRedirect(auth, googleProvider);
             return false;
           } catch (redirectErr: any) {
-            showToast(redirectErr?.message || 'Google Sign-In redirect failed.', 'error');
+            const friendly = redirectErr?.message || 'Google Sign-In redirect failed.';
+            setAuthError(friendly);
+            showToast(friendly, 'error');
             return false;
           }
         }
@@ -630,12 +674,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return false;
       }
 
+      if (errorCode === 'auth/operation-not-allowed') {
+        const friendly = 'Google Sign-In is not enabled for this Firebase project. Enable Google under Firebase Console → Authentication → Sign-in method.';
+        setAuthError(friendly);
+        showToast(friendly, 'error');
+        return false;
+      }
+
+      if (errorCode === 'auth/network-request-failed') {
+        const friendly = 'Network error while connecting to Google Sign-In. Check your internet connection and try again.';
+        setAuthError(friendly);
+        showToast(friendly, 'error');
+        return false;
+      }
+
       if (errorCode === 'auth/popup-closed-by-user' || errorCode === 'auth/cancelled-popup-request') {
         showToast('Google sign-in was cancelled.', 'info');
         return false;
       }
 
-      showToast(errorMessage || 'Google Authentication failed. Please sign in with email & password.', 'error');
+      const friendly = errorMessage || 'Google Authentication failed. Please sign in with email & password.';
+      setAuthError(friendly);
+      showToast(friendly, 'error');
       return false;
     } finally {
       setTimeout(() => {
@@ -688,6 +748,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         isRedirecting,
         authStatusMessage,
+        authError,
+        clearAuthError,
         adminSetupStatus,
         unauthorizedDomainInfo,
         clearUnauthorizedDomainError,

@@ -72,7 +72,7 @@ export const AppLegalPoliciesModal: React.FC<AppLegalPoliciesModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                Andhra Pradesh, India • Https://financialfree.vercel.app
+                Andhra Pradesh, India • https://financialsfree.vercel.app
               </p>
             </div>
           </div>
@@ -158,7 +158,7 @@ export const AppLegalPoliciesModal: React.FC<AppLegalPoliciesModalProps> = ({
                   <span>Terms and Conditions Summary</span>
                 </h4>
                 <p className="text-xs text-slate-700 dark:text-slate-300">
-                  These Terms govern access and use of the FinancialFree web and mobile application (Https://financialfree.vercel.app), provided from Andhra Pradesh, India.
+                  These Terms govern access and use of the FinancialFree web and mobile application (https://financialsfree.vercel.app), provided from Andhra Pradesh, India.
                 </p>
               </div>
 
@@ -167,7 +167,7 @@ export const AppLegalPoliciesModal: React.FC<AppLegalPoliciesModalProps> = ({
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">1. Interpretation and Definitions</h4>
                   <ul className="list-disc pl-5 space-y-1.5 text-slate-700 dark:text-slate-300">
                     <li><strong>Company:</strong> Refers to <em>FinancialFree</em>, located in Andhra Pradesh, India.</li>
-                    <li><strong>Service / Website:</strong> Refers to FinancialFree, accessible at <a href="https://financialfree.vercel.app" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 font-semibold underline">Https://financialfree.vercel.app</a>.</li>
+                    <li><strong>Service / Website:</strong> Refers to FinancialFree, accessible at <a href="https://financialsfree.vercel.app" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 font-semibold underline">https://financialsfree.vercel.app</a>.</li>
                     <li><strong>Device:</strong> Means any device that can access the Service such as a computer, cell phone, or digital tablet.</li>
                     <li><strong>Terms and Conditions:</strong> Means these Terms and Conditions governing your access and forming the entire agreement regarding the Service.</li>
                   </ul>
@@ -324,7 +324,7 @@ export const AppLegalPoliciesModal: React.FC<AppLegalPoliciesModalProps> = ({
                   <span>Admin Mechanics & Enterprise System Architecture</span>
                 </h4>
                 <p className="text-xs text-slate-700 dark:text-slate-300">
-                  Underlying administrative protocols, pipeline verification, and security boundaries powering FinancialFree v6.5.0.
+                  Underlying administrative protocols, pipeline verification, and security boundaries powering FinancialFree v6.6.0.
                 </p>
               </div>
 
@@ -376,7 +376,7 @@ export const AppLegalPoliciesModal: React.FC<AppLegalPoliciesModalProps> = ({
         {/* Modal Footer */}
         <div className="px-5 py-3.5 sm:px-7 border-t border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-slate-950/60 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-400">
-            <span>FinancialFree v6.5.0</span>
+            <span>FinancialFree v6.6.0</span>
             <span>•</span>
             <span className="text-emerald-600 dark:text-emerald-400">🇮🇳 Crafted & Owned by India</span>
           </div>

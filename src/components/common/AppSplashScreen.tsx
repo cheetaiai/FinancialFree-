@@ -142,7 +142,7 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({ onComplete }) 
       {/* Bottom Version & Skip */}
       <div className="absolute bottom-8 inset-x-0 flex items-center justify-center gap-4 px-6">
         <span className="text-[11px] font-semibold tracking-wider uppercase text-slate-400 font-mono">
-          v6.5.0
+          v6.6.0
         </span>
         <button
           type="button"

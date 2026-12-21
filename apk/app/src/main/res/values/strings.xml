@@ -2,9 +2,15 @@
 <resources>
     <string name="app_name">FinancialFree</string>
     <string name="app_tagline">Smart Lending Ledger, Offline Cache &amp; UPI Vault</string>
-    <string name="app_url">https://financialfree.vercel.app</string>
+    <string name="app_url">https://financialsfree.vercel.app</string>
     <string name="notification_channel_id">financialfree_alerts</string>
-    <string name="notification_channel_name">FinancialFree Payments &amp; Updates</string>
-    <string name="notification_channel_updates_id">financialfree_updates</string>
-    <string name="notification_channel_updates_name">FinancialFree App Updates</string>
+    <string name="notification_channel_name">General Alerts &amp; Announcements</string>
+    <string name="notification_channel_payments_id">financialfree_payments</string>
+    <string name="notification_channel_payments_name">Payment Reminders &amp; Requests</string>
+    <string name="notification_channel_security_id">financialfree_security</string>
+    <string name="notification_channel_security_name">Security &amp; Account Alerts</string>
+    <string name="sign_in_title">Welcome back</string>
+    <string name="sign_up_title">Create your account</string>
+    <string name="google_sign_in_unconfigured">Google Sign-In needs SHA-1/SHA-256 registered in Firebase Console. Use Email &amp; Password for now.</string>
 </resources>
+

@@ -75,13 +75,13 @@ afterAll(async () => {
   fs.rmSync(testDataDir, { recursive: true, force: true });
 });
 
-describe('FinancialFree v6.5.0 API & Security Suite', () => {
-  it('returns healthy v6.5.0 metadata from /api/health and digital asset links', async () => {
+describe('FinancialFree v6.6.0 API & Security Suite', () => {
+  it('returns healthy v6.6.0 metadata from /api/health and digital asset links', async () => {
     const res = await api('/api/health');
     expect(res.status).toBe(200);
     expect(res.json.status).toBe('ok');
-    expect(res.json.version).toBe('6.5.0');
-    expect(res.json.versionCode).toBe(60500);
+    expect(res.json.version).toBe('6.6.0');
+    expect(res.json.versionCode).toBe(60600);
 
     const dal = await api('/.well-known/assetlinks.json');
     expect(dal.status).toBe(200);
@@ -92,10 +92,10 @@ describe('FinancialFree v6.5.0 API & Security Suite', () => {
   it('enforces strict CORS allowlist on preflight requests', async () => {
     const allowed = await api('/api/health', {
       method: 'OPTIONS',
-      headers: { Origin: 'https://financialfree.vercel.app' }
+      headers: { Origin: 'https://financialsfree.vercel.app' }
     });
     expect(allowed.status).toBe(204);
-    expect(allowed.headers.get('access-control-allow-origin')).toBe('https://financialfree.vercel.app');
+    expect(allowed.headers.get('access-control-allow-origin')).toBe('https://financialsfree.vercel.app');
     expect(allowed.headers.get('vary')).toContain('Origin');
 
     const denied = await api('/api/health', {
@@ -318,7 +318,9 @@ describe('FinancialFree v6.5.0 API & Security Suite', () => {
       { method: 'POST', path: '/api/backup/reset' },
       { method: 'POST', path: '/api/database/sync' },
       { method: 'GET', path: '/api/git/status' },
-      { method: 'POST', path: '/api/admin/notifications' }
+      { method: 'POST', path: '/api/admin/notifications' },
+      { method: 'GET', path: '/api/admin/settings' },
+      { method: 'PUT', path: '/api/admin/settings' }
     ];
 
     for (const c of checks) {
@@ -560,7 +562,7 @@ describe('FinancialFree v6.5.0 API & Security Suite', () => {
       token: adminToken,
       body: {
         title: 'Scheduled Maintenance Notice',
-        body: 'FinancialFree v6.5.0 sync service verified cleanly.',
+        body: 'FinancialFree v6.6.0 sync service verified cleanly.',
         category: 'announcements',
         targetUserId: 'all',
         priority: 'normal'
@@ -583,7 +585,7 @@ describe('FinancialFree v6.5.0 API & Security Suite', () => {
     const crashRes = await api('/api/crash-reports', {
       method: 'POST',
       token: userAToken,
-      body: { message: 'Handled network timeout test', appVersion: '6.5.0', platform: 'web' }
+      body: { message: 'Handled network timeout test', appVersion: '6.6.0', platform: 'web' }
     });
     expect(crashRes.status).toBe(201);
 
@@ -600,6 +602,45 @@ describe('FinancialFree v6.5.0 API & Security Suite', () => {
 
     const adminOverview = await api('/api/admin/overview', { token: adminToken });
     expect(adminOverview.status).toBe(200);
+    expect(typeof adminOverview.json.activeUsers).toBe('number');
+    expect(typeof adminOverview.json.totalGivenVolume).toBe('number');
+    expect(typeof adminOverview.json.totalPendingVolume).toBe('number');
+    expect(typeof adminOverview.json.totalShoppingVolume).toBe('number');
+
+    const getSettings = await api('/api/admin/settings', { token: adminToken });
+    expect(getSettings.status).toBe(200);
+    expect(getSettings.json.settings.registrationMode).toBe('approval_required');
+
+    const updSettings = await api('/api/admin/settings', {
+      method: 'PUT',
+      token: adminToken,
+      body: { maintenanceBanner: 'Planned check', supportEmail: 'support@financialsfree.test', allowPublicShares: true }
+    });
+    expect(updSettings.status).toBe(200);
+    expect(updSettings.json.settings.maintenanceBanner).toBe('Planned check');
+
+    const fcmSave = await api('/api/notifications/fcm-token', {
+      method: 'POST',
+      token: userAToken,
+      body: { token: 'fcm_test_token_1234567890abcdef', platform: 'android', deviceLabel: 'Pixel Test' }
+    });
+    expect(fcmSave.status).toBe(201);
+
+    const fcmDel = await api('/api/notifications/fcm-token', {
+      method: 'DELETE',
+      token: userAToken,
+      body: { token: 'fcm_test_token_1234567890abcdef' }
+    });
+    expect(fcmDel.status).toBe(200);
+    expect(fcmDel.json.success).toBe(true);
+
+    const prefsRes = await api('/api/auth/notification-preferences', {
+      method: 'PUT',
+      token: userAToken,
+      body: { payments: true, reminders: false, security: true, announcements: true }
+    });
+    expect(prefsRes.status).toBe(200);
+    expect(prefsRes.json.user.notification_preferences.reminders).toBe(false);
 
     const auditLogs = await api('/api/admin/audit-logs', { token: adminToken });
     expect(auditLogs.status).toBe(200);
@@ -607,7 +648,7 @@ describe('FinancialFree v6.5.0 API & Security Suite', () => {
 
     const updateInfo = await api('/api/app-update/info');
     expect(updateInfo.status).toBe(200);
-    expect(updateInfo.json.latestVersion).toBe('6.5.0');
+    expect(updateInfo.json.latestVersion).toBe('6.6.0');
 
     const updateAck = await api('/api/app-update/acknowledge', { method: 'POST' });
     expect(updateAck.status).toBe(200);
@@ -665,4 +706,106 @@ describe('FinancialFree v6.5.0 API & Security Suite', () => {
     });
     expect(deadLogin.status).toBe(401);
   });
+
+  it('validates usernames, prevents duplicate usernames, and records terms acceptance on registration', async () => {
+    const badUsername = await api('/api/auth/register', {
+      method: 'POST',
+      body: { email: 'baduser@financialfree.test', password: 'ValidPass#123', name: 'Bad', username: 'x!' }
+    });
+    expect(badUsername.status).toBe(400);
+
+    const okReg = await api('/api/auth/register', {
+      method: 'POST',
+      body: { email: 'unique1@financialfree.test', password: 'ValidPass#123', name: 'Unique One', username: 'unique_ledger_1', termsAccepted: true }
+    });
+    expect(okReg.status).toBe(201);
+    expect(okReg.json.user.username).toBe('unique_ledger_1');
+    expect(typeof okReg.json.user.terms_accepted_at).toBe('string');
+
+    const dupUsername = await api('/api/auth/register', {
+      method: 'POST',
+      body: { email: 'unique2@financialfree.test', password: 'ValidPass#123', name: 'Unique Two', username: 'UNIQUE_LEDGER_1', termsAccepted: true }
+    });
+    expect(dupUsername.status).toBe(400);
+  });
+
+  it('supports full CRUD lifecycle across people, reminders, and shopping tracker plus 404 checks', async () => {
+    // People: Create -> Read -> Update -> Delete
+    const createdPerson = await api('/api/people', {
+      method: 'POST',
+      token: userAToken,
+      body: { full_name: 'CRUD Contact 660', mobile_number: '9999900660', notes: 'Initial note' }
+    });
+    expect(createdPerson.status).toBe(201);
+    const pid = createdPerson.json.id;
+
+    const readPerson = await api(`/api/people/${pid}`, { token: userAToken });
+    expect(readPerson.status).toBe(200);
+    expect(readPerson.json.person.full_name).toBe('CRUD Contact 660');
+
+    const updPerson = await api(`/api/people/${pid}`, {
+      method: 'PUT',
+      token: userAToken,
+      body: { full_name: 'CRUD Contact Updated', notes: 'Updated v6.6.0' }
+    });
+    expect(updPerson.status).toBe(200);
+    expect(updPerson.json.full_name).toBe('CRUD Contact Updated');
+
+    // Transaction: Create -> verify pending balance allows reminder
+    const createdTx = await api('/api/transactions', {
+      method: 'POST',
+      token: userAToken,
+      body: {
+        person_id: pid,
+        amount: 1000,
+        transaction_type: 'given',
+        transaction_date: '2026-12-20',
+        payment_method: 'UPI',
+        purpose: 'CRUD Loan'
+      }
+    });
+    expect(createdTx.status).toBe(201);
+
+    // Reminders: Create -> Read -> Update -> Delete
+    const createdRem = await api('/api/reminders', {
+      method: 'POST',
+      token: userAToken,
+      body: { person_id: pid, reminder_date: '2026-12-31', amount: 450, note: 'Original' }
+    });
+    expect(createdRem.status).toBe(201);
+    const rid = createdRem.json.id;
+
+    const updRem = await api(`/api/reminders/${rid}`, {
+      method: 'PUT',
+      token: userAToken,
+      body: { amount: 500, note: 'Updated v6.6.0' }
+    });
+    expect(updRem.status).toBe(200);
+    expect(updRem.json.note).toBe('Updated v6.6.0');
+
+    const delRem = await api(`/api/reminders/${rid}`, { method: 'DELETE', token: userAToken });
+    expect(delRem.status).toBe(200);
+
+    // Shopping Tracker: Create -> Read -> Delete
+    const createdSpend = await api('/api/shopping-spends', {
+      method: 'POST',
+      token: userAToken,
+      body: { id: 'spend_crud_660', date: '2026-12-20', shop_name: 'Corner Store', item_name: 'CRUD Grocery Test', amount: 249.5, payment_method: 'upi' }
+    });
+    expect(createdSpend.status).toBe(201);
+    const sid = createdSpend.json.id;
+
+    const spendsList = await api('/api/shopping-spends', { token: userAToken });
+    expect(spendsList.status).toBe(200);
+    expect(spendsList.json.some((s: any) => s.id === sid)).toBe(true);
+
+    const delSpend = await api(`/api/shopping-spends/${sid}`, { method: 'DELETE', token: userAToken });
+    expect(delSpend.status).toBe(200);
+
+    // Delete test person & verify 404 on missing record
+    const delPerson = await api(`/api/people/${pid}`, { method: 'DELETE', token: userAToken });
+    expect(delPerson.status).toBe(200);
+    const missingPerson = await api(`/api/people/${pid}`, { token: userAToken });
+    expect(missingPerson.status).toBe(404);
+  }, 15000);
 });
